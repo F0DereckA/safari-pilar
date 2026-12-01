@@ -392,6 +392,8 @@
         }
 
         function showToastElement(item) {
+            // Un acuse puede terminar mientras este aviso espera el cierre del modal.
+            if (global.SafariSync?.isRead?.(item.key)) return;
             const region = document.getElementById('safariReadyToastRegion');
             if (!region) return;
 
@@ -517,6 +519,7 @@
 
         function notifyReady(item) {
             if (!item) return;
+            if (global.SafariSync?.isRead?.(item.key)) return;
             bindModalCloseReplay();
             if (hasOpenModal()) {
                 deferredQueue.push(item);

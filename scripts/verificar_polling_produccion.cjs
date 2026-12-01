@@ -16,8 +16,17 @@ async function verifyPolling([file, name, versionVar, schedule]) {
     const source = fs.readFileSync(path.join(root, 'static/js', file), 'utf8').replace(/\r\n/g, '\n');
     const start = source.indexOf(`async function ${name}(`);
     const end = source.indexOf('\n}\n', start) + 2;
-    const element = () => ({ innerHTML: '', innerText: '', querySelector: () => null, classList: { add() {}, remove() {} } });
-    const doc = { getElementById: () => element(), querySelector: () => null, querySelectorAll: () => [], visibilityState: 'visible' };
+    const element = () => ({ innerHTML: '', innerText: '', querySelector: () => null, closest: () => null, classList: { add() {}, remove() {} } });
+    const fields = { displayTotalEsperado: { ...element(), innerText: '$50000' } };
+    const cashInput = { dataset: { denominacion: '5000' }, value: '11', id: 'billetes5000' };
+    const doc = {
+        getElementById(id) {
+            if (id === 'vendedorConfigData') return { textContent: JSON.stringify({ esperadoEfectivo: 55000 }) };
+            return fields[id] ||= element();
+        },
+        querySelector: () => null,
+        querySelectorAll: selector => selector === '.input-arqueo' ? [cashInput] : [], visibilityState: 'visible',
+    };
     let htmlRequests = 0;
     let scheduled = 0;
     let failHtml = true;
@@ -46,10 +55,19 @@ async function verifyPolling([file, name, versionVar, schedule]) {
         buildDeltaUrlCocina: () => '/api/sync', buildDeltaUrlBarra: () => '/api/sync',
         procesarAlertasListosCajero() { readyUpdates++; }, procesarAlertasListosMesero() { readyUpdates++; },
         leerPedidosDesdeScript: () => [], renderizarTickets() {}, puedeAtenderSalonMesero: () => true,
+        vendedorConfig: { esperadoEfectivo: 50000 },
         leerJsonScriptMesero: () => ({}), meseroConfig: {}, mesaSeleccionada: null,
         refrescarBadgesMesasSalon() {}, KdsAudio: { emitirCampanaComanda() {} },
     };
     vm.createContext(context);
+    if (file === 'cajero/vendedor.js') {
+        const cashInitial = source.match(/(?:const|let) (?:ESPERADO_EFECTIVO|esperadoEfectivo) = Number\(vendedorConfig\.esperadoEfectivo \|\| 0\);/)[0];
+        const cashStart = source.indexOf('function calcularArqueoCaja()');
+        const cashEnd = source.indexOf('\n}\n', cashStart) + 2;
+        const updateStart = source.indexOf('function actualizarResumenArqueoDesdeDocumento(');
+        const updateEnd = source.indexOf('\n}\n', updateStart) + 2;
+        vm.runInContext(cashInitial + '\n' + source.slice(cashStart, cashEnd) + (updateStart >= 0 ? '\n' + source.slice(updateStart, updateEnd) : ''), context);
+    }
     vm.runInContext(source.slice(start, end), context);
     await context[name]();
     assert.equal(context[versionVar], null, `${file}: una respuesta HTML fallida no confirma la versión`);
@@ -57,6 +75,13 @@ async function verifyPolling([file, name, versionVar, schedule]) {
     failHtml = false;
     await context[name]();
     assert.equal(context[versionVar], 'v1', `${file}: reintenta y confirma después de actualizar DOM`);
+    if (file === 'cajero/vendedor.js') {
+        context.calcularArqueoCaja();
+        assert.equal(fields.displayTotalEsperado.innerText.replace(/\D/g, ''), '55000', 'El polling actualiza el efectivo esperado del arqueo');
+        assert.ok(fields.detalleDiferenciaCuadre.innerText.includes('$0'), 'El arqueo compara el conteo contra las nuevas ventas');
+        assert.equal(cashInput.value, '11', 'Sincronizar no borra el conteo fisico que ya escribio el cajero');
+        console.log('OK arqueo en vivo: nuevo esperado, diferencia actualizada y conteo fisico conservado');
+    }
     assert.equal(htmlRequests, 2);
     await context[name]();
     assert.equal(htmlRequests, 2, `${file}: sin cambios no vuelve a descargar HTML`);
@@ -321,6 +346,89 @@ async function verifyInternalConsumptionUI() {
     console.log('OK consumo interno: colaborador, registro, aviso real, limpieza y recuperacion ante errores');
 }
 
+function verifyDeferredReadyNotifications() {
+    const source = fs.readFileSync(path.join(root, 'static/js/global/safari_audio_alerts.js'), 'utf8');
+    const start = source.indexOf('const SafariReadyNotifier = (() => {');
+    const end = source.indexOf('\n    const SafariSyncBus', start);
+    const read = new Set();
+    const events = {};
+    let modalOpen = true;
+    let shown = 0;
+    const element = () => ({ dataset: {},
+        classList: { add() {}, remove() {} }, setAttribute() {}, addEventListener() {},
+        appendChild() {}, contains: () => false, matches: () => false,
+    });
+    const region = { appendChild() { shown++; }, querySelectorAll: () => [] };
+    const context = {
+        global: { SafariSync: { isRead: key => read.has(key) }, requestAnimationFrame: fn => fn() },
+        document: {
+            body: {}, activeElement: null,
+            querySelector: () => modalOpen ? {} : null,
+            addEventListener(name, fn) { events[name] = fn; },
+            getElementById: id => id === 'safariReadyToastRegion' ? region : null,
+            createElement: element, createTextNode: text => ({ textContent: text }),
+        },
+        setTimeout: () => 1, clearTimeout() {},
+    };
+    vm.createContext(context);
+    vm.runInContext(source.slice(start, end) + '\nglobal.notifier = SafariReadyNotifier;', context);
+    const item = { key: '19:COCINA', pedido_id: 19, codigo: 'COM-0019' };
+    context.global.notifier.notifyReady(item);
+    assert.equal(shown, 0, 'El modal difiere la presentacion');
+    // La lectura pendiente termina mientras el aviso sigue en la cola del modal.
+    read.add(item.key);
+    modalOpen = false;
+    events['hidden.bs.modal']();
+    assert.equal(shown, 0, 'Cerrar el modal no resucita un aviso ya leido');
+    context.global.notifier.notifyReady(item);
+    assert.equal(shown, 0, 'Un aviso ya leido tampoco se presenta directamente');
+    context.global.notifier.notifyReady({ key: '20:BARRA', pedido_id: 20, codigo: 'COM-0020' });
+    assert.equal(shown, 1, 'Los pedidos pendientes de lectura conservan su aviso');
+    console.log('OK avisos diferidos: lectura durante modal, descarte de avisos leidos y aviso nuevo');
+}
+
+async function verifySecondaryAdminBell() {
+    const source = fs.readFileSync(path.join(root, 'static/js/global/safari_sync.js'), 'utf8');
+    const currentUrl = 'http://test/administrador/consumos/';
+    for (const mode of ['dataset', 'form', 'fallback']) {
+        const events = {};
+        const urls = [];
+        let scheduled = 0;
+        const currentBell = {
+            dataset: mode === 'dataset' ? { alertasUrl: '/administrador/' } : {},
+            innerHTML: 'Al dia anterior', querySelector: () => null,
+        };
+        const nextBell = { innerHTML: '<div id="alerta-item-2">Nueva alerta pendiente</div>' };
+        const context = {
+            window: { location: { href: currentUrl }, addEventListener() {} }, AbortSignal,
+            document: {
+                visibilityState: 'visible', addEventListener(name, handler) { events[name] = handler; },
+                getElementById(id) {
+                    if (id === 'contenedorAlertasAdmin') return currentBell;
+                    if (id === 'formCsrfAlertas' && mode === 'form') return { getAttribute: () => '/administrador/' };
+                    return null;
+                },
+            },
+            DOMParser: class { parseFromString() { return { getElementById: id => id === 'contenedorAlertasAdmin' ? nextBell : null }; } },
+            setTimeout() { scheduled++; return scheduled; }, clearTimeout() {},
+            async fetch(url) {
+                urls.push(url);
+                return url.includes('/api/')
+                    ? { ok: true, json: async () => ({ ok: true, version: 'alerta-2' }) }
+                    : { ok: true, text: async () => '<html>Campana administrativa actualizada</html>' };
+            },
+        };
+        vm.createContext(context);
+        vm.runInContext(source, context);
+        events.DOMContentLoaded();
+        await new Promise(setImmediate);
+        assert.equal(urls[1], mode === 'fallback' ? currentUrl : '/administrador/', `Campana secundaria usa la ruta declarada (${mode})`);
+        assert.equal(currentBell.innerHTML, nextBell.innerHTML, 'La nueva alerta reemplaza la campana vacia');
+        assert.equal(scheduled, 1, 'La campana secundaria programa el siguiente ciclo');
+    }
+    console.log('OK campana secundaria: ruta declarada, formulario, fallback y actualizacion de alertas');
+}
+
 (async () => {
     for (const item of cases) await verifyPolling(item);
     await verifyReadyMonitor();
@@ -328,4 +436,6 @@ async function verifyInternalConsumptionUI() {
     verifyRounding();
     await verifyAdminAlertControls();
     await verifyInternalConsumptionUI();
+    verifyDeferredReadyNotifications();
+    await verifySecondaryAdminBell();
 })().catch(error => { console.error(error); process.exitCode = 1; });

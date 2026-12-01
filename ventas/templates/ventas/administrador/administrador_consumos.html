@@ -36,9 +36,9 @@
 
     <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
 
-    <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201">
+    <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
 
-    <link rel="stylesheet" href="{% static 'css/administrador/consumos.css' %}?v=3.2">
+    <link rel="stylesheet" href="{% static 'css/administrador/consumos.css' %}?v=20261201-r7">
 
 </head>
 
@@ -58,7 +58,7 @@
 
 
 
-    <main class="container-fluid px-4 py-4 flex-grow-1">
+    <main class="container-fluid px-4 py-4 flex-grow-1 consumos-page">
 
 
 
@@ -312,7 +312,7 @@
 
                 <div class="table-responsive">
 
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table consumo-responsive-table table-hover align-middle mb-0">
 
                         {% if colaboradores_alto_riesgo > 0 %}
 
@@ -368,7 +368,7 @@
 
                             <tr>
 
-                                <td>
+                                <td data-label="Colaborador">
 
                                     <div class="d-flex align-items-center gap-2">
 
@@ -390,9 +390,9 @@
 
                                 </td>
 
-                                <td class="font-monospace">{{ item.rut|enmascarar_rut }}</td>
+                                <td class="font-monospace" data-label="RUT">{{ item.rut|enmascarar_rut }}</td>
 
-                                <td>
+                                <td data-label="Rol Asignado">
 
                                     <span class="badge bg-light text-dark border px-2 py-1">
 
@@ -402,9 +402,9 @@
 
                                 </td>
 
-                                <td>{{ item.local_nombre }}</td>
+                                <td data-label="Local Actual">{{ item.local_nombre }}</td>
 
-                                <td class="text-center">
+                                <td class="text-center" data-label="Nivel de Riesgo">
 
                                     {% if item.nivel_riesgo == 'ALTO' %}
 
@@ -442,13 +442,13 @@
 
                                 </td>
 
-                                <td class="text-end font-monospace fw-bold {% if item.total_pendiente > 0 %}text-danger fs-6{% else %}text-muted{% endif %}">
+                                <td class="text-end font-monospace fw-bold {% if item.total_pendiente > 0 %}text-danger fs-6{% else %}text-muted{% endif %}" data-label="Total Fiado Pendiente">
 
                                     ${{ item.total_pendiente|floatformat:0 }}
 
                                 </td>
 
-                                <td class="text-center">
+                                <td class="text-center" data-label="Acciones de Liquidación">
 
                                     {% if item.total_pendiente > 0 %}
 
@@ -560,7 +560,7 @@
 
                 <div class="table-responsive">
 
-                    <table class="table table-hover align-middle mb-0">
+                    <table class="table consumo-responsive-table table-hover align-middle mb-0">
 
                         <thead class="table-light text-muted small text-uppercase">
 
@@ -594,11 +594,11 @@
 
                             <tr>
 
-                                <td class="font-monospace fw-bold">#FIA-{{ c.id|stringformat:"04d" }}</td>
+                                <td class="font-monospace fw-bold" data-label="#ID">#FIA-{{ c.id|stringformat:"04d" }}</td>
 
-                                <td class="small text-muted font-monospace">{{ c.fecha_hora|date:"d/m/Y H:i" }}</td>
+                                <td class="small text-muted font-monospace" data-label="Fecha / Hora">{{ c.fecha_hora|date:"d/m/Y H:i" }}</td>
 
-                                <td>
+                                <td data-label="Colaborador">
 
                                     <div class="fw-bold text-dark">{{ c.empleado.get_full_name|default:c.empleado.username }}</div>
 
@@ -606,9 +606,9 @@
 
                                 </td>
 
-                                <td class="small">{{ c.punto_venta.nombre }}</td>
+                                <td class="small" data-label="Local">{{ c.punto_venta.nombre }}</td>
 
-                                <td>
+                                <td data-label="Tipo">
 
                                     <span class="badge {% if c.tipo_consumo == 'FIADO' %}bg-warning text-dark{% elif c.tipo_consumo == 'COLACION' %}bg-info text-dark{% else %}bg-secondary{% endif %} rounded-pill px-2 py-1 small">
 
@@ -618,7 +618,7 @@
 
                                 </td>
 
-                                <td>
+                                <td data-label="Ítems Consumidos">
 
                                     <ul class="list-unstyled mb-0 small" style="font-size: 0.82rem;">
 
@@ -638,13 +638,13 @@
 
                                 </td>
 
-                                <td class="text-end font-monospace fw-bold fs-6">
+                                <td class="text-end font-monospace fw-bold fs-6" data-label="Monto Total">
 
                                     ${{ c.total|floatformat:0 }}
 
                                 </td>
 
-                                <td class="text-center">
+                                <td class="text-center" data-label="Estado">
 
                                     {% if c.estado == 'REGISTRADO' %}
 
@@ -680,7 +680,7 @@
 
                                 </td>
 
-                                <td class="text-center">
+                                <td class="text-center" data-label="Acciones">
 
                                     {% if c.estado == 'REGISTRADO' %}
 

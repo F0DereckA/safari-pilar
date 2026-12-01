@@ -2459,10 +2459,9 @@ def cerrar_caja(request):
 
         caja_id = request.POST.get('caja_id')
 
-        if not caja_id:
-
-            messages.error(request, "No se especificó la caja a cerrar.")
-
+        if (not caja_id or not caja_id.isascii() or not caja_id.isdigit()
+                or len(caja_id) > 19 or not 0 < int(caja_id) <= 9223372036854775807):
+            messages.error(request, "Debes indicar una caja válida para realizar el cierre.")
             return redirect('vendedor')
 
 
@@ -2497,49 +2496,24 @@ def cerrar_caja(request):
 
 
 
-            # Procesar desglose de billetes y monedas
-
-            def parse_cant(field):
-
-                raw = request.POST.get(field, '0').strip()
-
-                try:
-
-                    val = int(raw)
-
-                    return max(0, val)
-
-                except (ValueError, TypeError):
-
-                    return 0
-
-
-
-            caja.billetes_20000 = parse_cant('billetes_20000')
-
-            caja.billetes_10000 = parse_cant('billetes_10000')
-
-            caja.billetes_5000 = parse_cant('billetes_5000')
-
-            caja.billetes_2000 = parse_cant('billetes_2000')
-
-            caja.billetes_1000 = parse_cant('billetes_1000')
-
-
-
-            caja.monedas_500 = parse_cant('monedas_500')
-
-            caja.monedas_100 = parse_cant('monedas_100')
-
-            caja.monedas_50 = parse_cant('monedas_50')
-
-            caja.monedas_10 = parse_cant('monedas_10')
-
-            caja.monedas_5 = parse_cant('monedas_5')
-
-            caja.monedas_1 = parse_cant('monedas_1')
-
-
+            # El servidor valida los mismos enteros y límites del formulario.
+            campos_arqueo = (
+                'billetes_20000', 'billetes_10000', 'billetes_5000',
+                'billetes_2000', 'billetes_1000', 'monedas_500',
+                'monedas_100', 'monedas_50', 'monedas_10', 'monedas_5', 'monedas_1',
+            )
+            cantidades = {}
+            for campo in campos_arqueo:
+                raw = request.POST.get(campo, '').strip() or '0'
+                if not raw.isascii() or not raw.isdigit() or len(raw) > 4:
+                    messages.error(request, "Las cantidades del arqueo deben ser enteros entre 0 y 9.999. Revisa el desglose antes de cerrar.")
+                    return redirect('vendedor')
+                cantidades[campo] = int(raw)
+            for campo, cantidad in cantidades.items():
+                setattr(caja, campo, cantidad)
+            if caja.calcular_total_arqueo() > Decimal('99999999.99'):
+                messages.error(request, "El efectivo contado no puede superar $99.999.999. Revisa las cantidades antes de cerrar.")
+                return redirect('vendedor')
 
             obs_cierre = limpiar_texto_seguro(request.POST.get('observaciones_cierre', ''), max_length=200)
 

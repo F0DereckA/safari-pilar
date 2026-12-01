@@ -14,9 +14,18 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'Venta_safari.settings')
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--servir', action='store_true')
+    parser.add_argument('--puerto', type=int, default=8766)
+    args = parser.parse_args()
+    if not 1024 <= args.puerto <= 65535:
+        parser.error('El puerto debe estar entre 1024 y 65535.')
     import Venta_safari.settings as config
     config.DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}
     config.CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
+    config.SESSION_COOKIE_NAME = f'safari_revision_{args.puerto}'
+    config.CSRF_COOKIE_NAME = f'safari_csrf_{args.puerto}'
     config.DEBUG = True
     config.ALLOWED_HOSTS = ['testserver']
     config.SESSION_COOKIE_SECURE = False
@@ -118,7 +127,7 @@ def main():
     growing = {route: (before[route], after[route]) for route in before if after[route] > before[route]}
     if growing:
         raise RuntimeError(f'Consultas que crecen con las comandas: {growing}')
-    if '--servir' in sys.argv:
+    if args.servir:
         # Solo datos ficticios en memoria, contrasenas inutilizables y socket loopback.
         # No instala rutas ni accesos en el proyecto o en su base real.
         from django.conf import settings
@@ -152,9 +161,9 @@ def main():
         settings.ROOT_URLCONF = __name__
         settings.ALLOWED_HOSTS = ['localhost', '127.0.0.1']
         clear_url_caches()
-        print('Revision aislada: http://127.0.0.1:8765/__revision__/', flush=True)
+        print(f'Revision TEMPORAL: http://127.0.0.1:{args.puerto}/__revision__/', flush=True)
         print('Detener con Ctrl+C; todos los datos de prueba se descartan.', flush=True)
-        with make_server('127.0.0.1', 8765, StaticFilesHandler(get_wsgi_application())) as server:
+        with make_server('127.0.0.1', args.puerto, StaticFilesHandler(get_wsgi_application())) as server:
             server.serve_forever()
 
 

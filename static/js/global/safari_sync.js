@@ -138,7 +138,10 @@
                 const delta = await response.json();
                 if (!response.ok || !delta.ok) return;
                 if (!force && version === delta.version) return;
-                const htmlResponse = await request(window.location.href, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                const bellUrl = document.getElementById('contenedorAlertasAdmin')?.dataset.alertasUrl
+                    || document.getElementById('formCsrfAlertas')?.getAttribute('action')
+                    || window.location.href;
+                const htmlResponse = await request(bellUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
                 if (!htmlResponse.ok) return;
                 const doc = new DOMParser().parseFromString(await htmlResponse.text(), 'text/html');
                 const next = doc.getElementById('contenedorAlertasAdmin');
@@ -161,5 +164,5 @@
         tick();
     });
 
-    global.SafariSync = { fetch: request, acknowledge, reconcileReady, get revision() { return revision; } };
+    global.SafariSync = { fetch: request, acknowledge, reconcileReady, isRead: key => readKeys.has(String(key)), get revision() { return revision; } };
 })(window);

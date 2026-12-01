@@ -14,3 +14,25 @@
 .consumo-kpi-box:hover {
     transform: translateY(-2px);
 }
+
+/* En celular cada registro conserva sus etiquetas y espacio para leerlo. */
+@media (max-width: 768px) {
+    .consumos-page .consumo-responsive-table,
+    .consumos-page .consumo-responsive-table :is(tbody, tr, td) { display: block; width: 100%; }
+    .consumos-page .consumo-responsive-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .consumos-page .consumo-responsive-table tr { border-bottom: 1px solid var(--bs-border-color); padding: .5rem; }
+    .consumos-page .consumo-responsive-table td { padding: .5rem !important; text-align: left !important; }
+    .consumos-page .consumo-responsive-table td[data-label]::before { content: attr(data-label); display: block; font-weight: 700; margin-bottom: .25rem; }
+    .consumos-page .consumo-responsive-table td .d-flex { flex-wrap: wrap; }
+    .consumos-page .consumo-responsive-table .rounded-circle { flex-shrink: 0; }
+    .consumos-page .consumo-responsive-table td form { max-width: 100%; }
+}
+@media (max-width: 576px) {
+    .consumos-page { padding-left: 1rem !important; padding-right: 1rem !important; }
+    .consumos-page > .container-fluid > .d-flex { padding: 1rem !important; }
+    .consumos-page > .container-fluid > .d-flex > .d-flex { flex-wrap: wrap; width: 100%; }
+    .consumos-page > .container-fluid > .d-flex > .d-flex > .btn { flex: 1 1 100%; }
+    .consumos-page > .container-fluid > .row > .col-6 { width: 100%; }
+    .consumos-page #pills-tab .nav-item { width: 100%; }
+    .consumos-page #pills-tab .nav-link { width: 100%; }
+}

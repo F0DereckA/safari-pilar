@@ -126,6 +126,42 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
             self.client.post(reverse('administrador_consumos'), {'accion': 'anular_individual', 'consumo_id': consumo.id, 'motivo_anulacion': 'Registro duplicado'})
         self.assertEqual(AlertaTraslado.objects.filter(motivo__contains=f'[ANULACIÓN CONSUMO INTERNO #{consumo.id}]').count(), 1)
 
+    def test_cierre_rechaza_arqueo_invalido_sin_cerrar_la_caja(self):
+        for cantidad in ('abc', '-1', '1.5', '10000', '9999'):
+            with self.subTest(cantidad=cantidad):
+                response = self.client.post(reverse('cerrar_caja'), {'caja_id': self.caja.id, 'billetes_20000': cantidad})
+                self.assertEqual(response.status_code, 302)
+                self.caja.refresh_from_db()
+                self.assertEqual(self.caja.estado, 'ABIERTA')
+                self.assertIsNone(self.caja.fecha_hora_cierre)
+                self.assertEqual(self.caja.total_efectivo_declarado, Decimal('0'))
+                self.assertTrue(any(message.tags == 'error' for message in get_messages(response.wsgi_request)))
+
+    def test_cierre_rechaza_identificador_invalido_sin_error_servidor(self):
+        response = self.client.post(reverse('cerrar_caja'), {'caja_id': 'abc'})
+        self.assertEqual(response.status_code, 302)
+        self.caja.refresh_from_db()
+        self.assertEqual(self.caja.estado, 'ABIERTA')
+
+    def test_liquidacion_repetida_y_anulacion_posterior_no_alteran_el_consumo(self):
+        consumo = registrar_consumo_interno(empleado=self.mesero_user, punto_venta=self.pv, items=[{'id': self.producto.id}], usuario_registro=self.cajero_user, caja=self.caja)
+        self.client.force_login(self.admin_user)
+        url = reverse('administrador_consumos')
+        self.client.post(url, {'accion': 'descontar_individual', 'consumo_id': consumo.id})
+        consumo.refresh_from_db()
+        fecha_descuento = consumo.fecha_hora_descuento
+        self.assertEqual(consumo.estado, 'DESCONTADO')
+        self.assertEqual(consumo.descontado_por, self.admin_user)
+        for accion in ('descontar_individual', 'anular_individual'):
+            self.client.post(url, {'accion': accion, 'consumo_id': consumo.id, 'motivo_anulacion': 'Intento posterior al descuento'})
+        consumo.refresh_from_db()
+        self.caja.refresh_from_db()
+        self.assertEqual(consumo.estado, 'DESCONTADO')
+        self.assertEqual(consumo.fecha_hora_descuento, fecha_descuento)
+        self.assertEqual(Venta.objects.count(), 1)
+        self.assertEqual(self.caja.monto_apertura, Decimal('50000'))
+        self.assertFalse(AlertaTraslado.objects.filter(motivo__contains=f'[ANULACIÓN CONSUMO INTERNO #{consumo.id}]').exists())
+
     def test_sync_consultas_constantes_y_scripts_unicos(self):
         from ventas.views import api_sincronizacion_estado
         def medir():

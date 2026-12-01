@@ -1113,4 +1113,7 @@
 @media (max-width: 576px) {
     .dropdown-alertas-panel { width: calc(100vw - 2rem); }
     .alerta-item { min-width: 0; overflow-wrap: anywhere; }
+    .safari-header .container-fluid > .d-flex { flex-wrap: wrap; gap: .5rem !important; }
+    .safari-header .container-fluid > .d-flex > .d-flex { flex-wrap: wrap; flex: 1 1 auto; justify-content: flex-end; }
+    .safari-header :is(.logo-link, .btn, .safari-session-pill) { flex-shrink: 0; }
 }

@@ -716,6 +716,7 @@ async function autoActualizarVendedor(forzar = false) {
         if (!doc.getElementById('vendedorConfigData')) throw new Error('Respuesta de pantalla incompleta');
         if (revisionLecturas !== window.SafariSync.revision) return;
         window.SafariSync.reconcileReady(doc);
+        actualizarResumenArqueoDesdeDocumento(doc);
 
         // Actualizar comandas activas
         pedidosCajero = leerPedidosDesdeScript(doc);
@@ -903,7 +904,31 @@ document.addEventListener('DOMContentLoaded', () => {
 // =========================================================================
 // SUBPROCESO DE CUADRATURA Y ARQUEO DE CAJA
 // =========================================================================
-const ESPERADO_EFECTIVO = Number(vendedorConfig.esperadoEfectivo || 0);
+let esperadoEfectivo = Number(vendedorConfig.esperadoEfectivo || 0);
+
+function actualizarResumenArqueoDesdeDocumento(doc) {
+    const config = doc.getElementById('vendedorConfigData');
+    let actualizada;
+    try {
+        actualizada = JSON.parse(config?.textContent || '{}');
+    } catch (_error) {
+        return;
+    }
+    const esperado = Number(actualizada.esperadoEfectivo);
+    if (!Number.isFinite(esperado) || esperado < 0) return;
+
+    esperadoEfectivo = esperado;
+    vendedorConfig.esperadoEfectivo = esperado;
+    // Solo se reemplaza el resumen: los billetes/monedas ingresados se conservan.
+    const nuevoResumen = doc.getElementById('totalEsperadoTexto')?.closest('.row');
+    const actualResumen = document.getElementById('totalEsperadoTexto')?.closest('.row');
+    if (nuevoResumen && actualResumen) actualResumen.innerHTML = nuevoResumen.innerHTML;
+    for (const id of ['totalEsperadoTexto', 'displayTotalEsperado']) {
+        const element = document.getElementById(id);
+        if (element) element.innerText = '$' + esperado.toLocaleString('es-CL');
+    }
+    calcularArqueoCaja();
+}
 
 function calcularArqueoCaja() {
     const inputs = document.querySelectorAll('.input-arqueo');
@@ -924,7 +949,7 @@ function calcularArqueoCaja() {
         displayContado.innerText = '$' + totalContado.toLocaleString('es-CL');
     }
 
-    const diferencia = totalContado - ESPERADO_EFECTIVO;
+    const diferencia = totalContado - esperadoEfectivo;
     const badgeResultado = document.getElementById('badgeResultadoCuadre');
     const detalleDiff = document.getElementById('detalleDiferenciaCuadre');
 
@@ -959,7 +984,7 @@ function confirmarCierreCaja() {
         const cant = parseInt(input.value) || 0;
         totalContado += cant * denom;
     });
-    const diferencia = totalContado - ESPERADO_EFECTIVO;
+    const diferencia = totalContado - esperadoEfectivo;
 
     let estadoTexto = "Cuadratura Exacta ($0)";
     let iconoModal = "question";
@@ -976,7 +1001,7 @@ function confirmarCierreCaja() {
         html: `
             <div class="text-start small p-2 bg-light rounded-3 mb-2">
                 <div><strong>Total Físico Contado:</strong> $${totalContado.toLocaleString('es-CL')} CLP</div>
-                <div><strong>Total Teórico Esperado:</strong> $${ESPERADO_EFECTIVO.toLocaleString('es-CL')} CLP</div>
+                <div><strong>Total Teórico Esperado:</strong> $${esperadoEfectivo.toLocaleString('es-CL')} CLP</div>
                 <div class="mt-1"><strong>Resultado:</strong> <span class="fw-bold">${estadoTexto}</span></div>
             </div>
             <p class="small text-muted mb-0">Una vez cerrada, la caja no admitirá más tickets en este turno y quedará registrada en auditoría.</p>
