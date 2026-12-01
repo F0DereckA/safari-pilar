@@ -44,6 +44,7 @@ urlpatterns = [
     path('cambiar-clave-expirada/', views.cambiar_clave_expirada, name='cambiar_clave_expirada'),
 
     # Sincronización Delta Liviana y Control de Stock en KDS
+    path('api/pedidos/marcar-leido/', views.api_marcar_pedido_leido, name='api_marcar_pedido_leido'),
     path('api/sincronizacion/estado/', views.api_sincronizacion_estado, name='api_sincronizacion_estado'),
     path('api/kds/toggle-stock/', views.api_toggle_stock_producto, name='api_toggle_stock_producto'),
 

@@ -383,3 +383,23 @@
     font-family: inherit;
     background: #f1f5f9;
 }
+
+
+/* El formulario intermedio también debe poder encogerse dentro del modal. */
+#modalCerrarCaja #formCerrarCaja { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+#modalCerrarCaja .modal-body { min-height: 0; overflow-y: auto; padding: .85rem !important; }
+#modalCerrarCaja :is(.modal-header, .modal-footer) { flex-shrink: 0; padding-top: .65rem !important; padding-bottom: .65rem !important; }
+#modalCerrarCaja .modal-body > :is(.card, .alert) { padding: .7rem !important; margin-bottom: .7rem !important; }
+@media (max-width: 768px) {
+    :is(.kpi-stat-card, .ticket-card, #panelMesasSalonCajero) { min-width: 0; overflow-wrap: anywhere; }
+    .kpi-stat-card { flex-wrap: wrap; }
+    #panelMesasSalonCajero .d-flex { flex-wrap: wrap; gap: .3rem; }
+}
+@media (max-width: 576px) {
+    #modalCerrarCaja .modal-footer > .btn { flex: 1 1 100%; }
+    #modalCerrarCaja .row { --bs-gutter-x: .65rem; }
+    .safari-header .d-flex.gap-3 { flex-wrap: wrap; gap: .5rem !important; }
+    .safari-header :is(.btn, .safari-session-pill) { flex-shrink: 0; }
+    #seccionVentasRecientesCajero .card > .d-flex { flex-wrap: wrap; gap: .5rem; }
+    #seccionVentasRecientesCajero .rounded-circle { flex-shrink: 0; }
+}

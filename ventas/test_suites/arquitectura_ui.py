@@ -42,13 +42,14 @@ class ArquitecturaEstaticosSimpleTests(ContrasteAssertMixin, SimpleTestCase):
                 self.assertEqual(fn(entrada), esperado)
 
     def test_redondeo_ley_20956_matriz_contraste_efectivo_vs_tarjeta(self):
-        """Contraste tributario: EFECTIVO redondea decena (<=4 baja, >=5 sube); TARJETAS ajuste 0."""
+        """Ley 20.956: EFECTIVO baja de 1 a 5 y sube de 6 a 9; TARJETAS ajuste 0."""
         casos_efectivo = [
             ("1000", "1000", "0"),
             ("1001", "1000", "-1"),
             ("1323", "1320", "-3"),
             ("1994", "1990", "-4"),
-            ("1995", "2000", "5"),
+            ("1995", "1990", "-5"),
+            ("10005", "10000", "-5"),
             ("1326", "1330", "4"),
             ("1829", "1830", "1"),
             ("1999", "2000", "1"),

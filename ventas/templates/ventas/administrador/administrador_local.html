@@ -13,10 +13,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
-    
+
     <!-- Estilos Externos Modulares con Cache-Buster -->
-    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=3.1">
-    <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=3.7">
+    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
+    <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
     <link rel="stylesheet" href="{% static 'css/administrador/local.css' %}">
 </head>
 <body class="d-flex flex-column min-vh-100">
@@ -564,7 +564,7 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
     <!-- Script para Gestión Dinámica del Centro de Alertas del Local -->
-    <form id="formCsrfAlertas" action="{% url 'administrador_local' local.id %}" style="display:none;">{% csrf_token %}</form>
-    <script src="{% static 'js/administrador/local.js' %}"></script>
+
+    <script src="{% static 'js/administrador/local.js' %}?v=20261201"></script>
 </body>
 </html>

@@ -86,13 +86,16 @@ async function autoActualizarBarra(forzar = false) {
     const scrollActual = window.scrollY;
 
     try {
+        let versionPendiente = null;
+        const revisionLecturas = window.SafariSync.revision;
         const deltaUrl = buildDeltaUrlBarra();
         let huboCambios = forzar;
 
         try {
             const fetchOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
             if (!forzar) fetchOpts.priority = 'low';
-            const deltaResp = await fetch(deltaUrl, fetchOpts);
+            const deltaResp = await window.SafariSync.fetch(deltaUrl, fetchOpts);
+            if (!deltaResp.ok) throw new Error('Estado temporalmente no disponible');
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
                 if (delta.ok) {
@@ -124,7 +127,7 @@ async function autoActualizarBarra(forzar = false) {
                     if (!forzar && ultimaVersionDeltaBarra && ultimaVersionDeltaBarra === delta.version) {
                         return;
                     }
-                    ultimaVersionDeltaBarra = delta.version;
+                    versionPendiente = delta.version;
                     huboCambios = true;
                 }
             }
@@ -138,13 +141,16 @@ async function autoActualizarBarra(forzar = false) {
 
         const domOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
         if (!forzar) domOpts.priority = 'low';
-        const resp = await fetch(window.location.href, domOpts);
+        const resp = await window.SafariSync.fetch(window.location.href, domOpts);
         if (!resp.ok) {
             return;
         }
         const textoHtml = await resp.text();
         const parser = new DOMParser();
         const nuevoDoc = parser.parseFromString(textoHtml, 'text/html');
+        if (!nuevoDoc.getElementById('contenedorKdsComandas')) throw new Error('Respuesta de pantalla incompleta');
+        if (revisionLecturas !== window.SafariSync.revision) return;
+        window.SafariSync.reconcileReady(nuevoDoc);
 
         const nuevoContenedor = nuevoDoc.getElementById('contenedorBarraComandas');
         const actualContenedor = document.getElementById('contenedorBarraComandas');
@@ -169,6 +175,7 @@ async function autoActualizarBarra(forzar = false) {
         });
 
         window.scrollTo(0, scrollActual);
+        if (versionPendiente !== null) ultimaVersionDeltaBarra = versionPendiente;
     } catch (err) {
         // Silencioso ante fluctuaciones
     } finally {
@@ -373,3 +380,8 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 });
+
+document.addEventListener('safari:aviso-leido', () => autoActualizarBarra(true));
+document.addEventListener('hidden.bs.dropdown', () => autoActualizarBarra(true));
+
+window.addEventListener('online', () => autoActualizarBarra(true));

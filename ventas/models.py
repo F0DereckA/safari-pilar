@@ -1828,3 +1828,14 @@ def purgar_datos_por_retencion(dias_consentimiento=365, dias_inactivos=180):
     }
 
 
+
+
+class LecturaPedidoListo(models.Model):
+    """Acuse por colaborador y estación; leer un aviso no entrega la comanda."""
+    usuario = models.ForeignKey(User, on_delete=models.CASCADE, related_name='lecturas_pedidos_listos')
+    pedido = models.ForeignKey(Pedido, on_delete=models.CASCADE, related_name='lecturas_listo')
+    estacion = models.CharField(max_length=10, choices=[('COCINA', 'Cocina'), ('BARRA', 'Barra'), ('GENERAL', 'General')])
+    leida_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['usuario', 'pedido', 'estacion'], name='unique_lectura_pedido_estacion')]

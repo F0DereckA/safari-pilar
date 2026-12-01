@@ -1,5 +1,26 @@
 # AI_CONTEXT
 
+## Revision TEMPORAL verificada - 2026-12-01
+
+Esta seccion prevalece sobre cifras historicas posteriores. Esta copia es de ensayo: no publicar ni promover al proyecto principal sin la decision del usuario.
+
+- Area temporal: `cosas para entregas futuras/revision_temporal_20261201/proyecto`, independiente de la carpeta principal. Se copiaron 178 archivos de codigo, sin `.env`, `.git` ni base operativa. Las ultimas correcciones y la revision con tres agentes se realizaron solo aqui.
+- El principal ya contenia las correcciones de la intervencion anterior antes de aislar esta copia. Sus 178 hashes permanecen identicos al estado registrado al iniciar este ensayo. No se ha afirmado que estuviera limpio contra Git ni se ha restaurado automaticamente.
+- Base previa de codigo: `ad73976b219b2c66586ef27d951080637c9dfb67`. Commit remoto de respaldo: `299f154664d541ac8558f1cfd07b80eab7f03e5a`, rama `respaldo-pre-fix-20261201`, mismo arbol previo. El checkpoint local inicial fallo por permisos de `.git`; el remoto se creo despues, sin retrofecharlo. Ninguna correccion publicada en main ni desplegada en PythonAnywhere.
+- Respaldos: ZIP previo exacto y SQLite previo en `backups/` del principal; snapshot de los 178 archivos al aislar `checkpoint_revision_temporal_20261201.zip`. Integridad de ambos ZIP y correspondencia del ZIP previo contra los 173 blobs de Git comprobadas, normalizando CRLF. SQLite previo: integrity_check OK, 39 tablas. Evidencia y guia en la carpeta hermana `evidencia/`.
+- Django: `manage.py check` sin incidencias, suite completa `manage.py test ventas --noinput` 68/68 aprobada (55 originales y 13 regresiones nuevas), `makemigrations --check --dry-run` sin cambios. Arquitectura por zonas y comprobaciones contra bloques ejecutables incrustados conservadas.
+- JavaScript: 13 comprobaciones aprobadas en `scripts/verificar_polling_produccion.cjs`; 28 archivos estaticos sin errores de sintaxis. Incluye carreras de lectura/polling, avisos diferidos por modal, controles reales de campana, campana secundaria, consumo interno y arqueo con nueva recaudacion.
+- Lecturas de pedidos guardadas por usuario y estacion mediante migracion 0030. POST con CSRF, rol y local. Leer no entrega ni cobra un pedido. Lectura individual y masiva administrativa probadas por HTTP y DOM, con persistencia al recargar. El monitor secundario obtiene la campana desde su ruta declarada.
+- Sincronizacion desde BD, sin cache HTTP, timeout y recuperacion tras cortes. Respuestas anteriores a una lectura y avisos diferidos ya leidos se descartan. Arqueo actualiza el esperado con nuevas ventas sin borrar el conteo fisico.
+- Consumo interno: precios de BD, cantidades/local/colaborador/caja validados, transacciones, separacion de Venta/recaudacion y liquidacion/anulacion idempotentes. Se corrigieron referencias a dialogos JS inexistentes que impedian mostrar exito y limpiar el pedido.
+- Caja: cantidades del arqueo deben ser enteros 0-9999 y total dentro del campo antes de guardar. Los rechazos conservan la caja abierta. Cierre ficticio cuadrado en $55.000 confirmado en navegador; segunda apertura deshabilitada y advertencia honesta. Se mantiene una caja por cajero/jornada; no existe un nuevo estado o flujo de aprobacion/reapertura.
+- Redondeo normal de efectivo: 1-5 abajo, 6-9 arriba en backend y tres flujos JS; promocion comercial de moneda fisica exacta conservada. Monedas de $1 y $5 mantienen su valor. Expectativa antigua de $1.995 corregida a $1.990 y nuevo caso $10.005.
+- Navegador: siete pantallas (Administrador, Consumos, Cajero, POS, Mesero, Cocina y Barra) sin desborde horizontal en 320, 375, 576, 768 y 1366 px: 35 combinaciones. Boton del modal visible al 100% en cinco tamanos. Tablas de Consumos apilan celdas con etiquetas en movil; cabecera y acciones se ajustan sin cambiar colores ni fuentes.
+- Flujo en dos sesiones, hosts separados: comanda POS #22 llego automaticamente a Cocina; estados pendientes/preparacion/listo operativos. Aviso de #21 aparecio en Caja sin F5, lectura guardada verificada en respuesta JSON de BD. Lectura de #22 en Mesero persiste al recargar. Creacion, liquidacion y anulacion de consumo ficticio verificadas en navegador.
+- Diagnostico `scripts/verificar_pre_despliegue.py --servir --puerto 8766`: SQLite en memoria, usuarios ficticios sin contrasena utilizable, loopback y cookies de sesion/CSRF diferentes por puerto. Ctrl+C descarta los datos. No tiene autoreload; reiniciar tras cambiar Python/plantillas.
+- Consultas con 1 y 21 comandas (incluida autenticacion): Administrador 14/14, Cajero 13/13, Mesero 14/14, Cocina 8/8, Barra 8/8, delta 14/14, Consumos 13/13. No es un benchmark de CPU de produccion.
+- Perfil de produccion simulado anteriormente: check --deploy sin advertencias, collectstatic aislado y arranque WSGI correctos. No se probaron base, configuracion ni workers reales de PythonAnywhere.
+
 ## 1. PROYECTO
 - **nombre:** Venta_safari
 - **tipo:** Web (Django)

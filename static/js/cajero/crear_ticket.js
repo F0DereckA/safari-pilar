@@ -237,7 +237,7 @@ function cambiarCantidad(id, delta) {
 
 
 
-// Cálculo oficial de redondeo en efectivo conforme a Ley N° 20.956 (con excepción oficial de monedas físicas $1/$5)
+// Redondeo de efectivo: 1 a 5 baja, 6 a 9 sube. Conserva la regla comercial de la promo con moneda física.
 
 function calcularRedondeoChile(monto, metodo, tienePromoMoneda = false) {
 
@@ -249,7 +249,7 @@ function calcularRedondeoChile(monto, metodo, tienePromoMoneda = false) {
 
     if (resto === 0) return { final: m, ajuste: 0 };
 
-    if (resto <= 4) return { final: m - resto, ajuste: -resto };
+    if (resto <= 5) return { final: m - resto, ajuste: -resto };
 
     return { final: m + (10 - resto), ajuste: 10 - resto };
 
@@ -914,6 +914,8 @@ async function confirmarConsumoInterno() {
 
             headers: {
 
+                'X-CSRFToken': csrfToken,
+
                 'X-Requested-With': 'XMLHttpRequest',
 
                 'Accept': 'application/json'
@@ -928,7 +930,7 @@ async function confirmarConsumoInterno() {
 
 
 
-        if (data.ok) {
+        if (response.ok && data.ok) {
 
             const modalEl = document.getElementById('modalConsumoInterno');
 
@@ -938,11 +940,11 @@ async function confirmarConsumoInterno() {
 
 
 
-            swalSuccessBootstrap.fire({
+            swalWithBootstrapButtons.fire({
 
                 title: "¡Consumo Registrado!",
 
-                html: `<b>${data.codigo_consumo}</b> registrado exitosamente para <b>${data.empleado}</b>.<br><br>Total: <b>${formatearMoneda(data.total)}</b> cargado para deducción en nómina.<br><small class="text-muted">Separación contable estricta: No se suma a la recaudación de caja diaria.</small>`,
+                html: `<b>${escapeHtml(data.codigo_consumo)}</b> registrado exitosamente para <b>${escapeHtml(data.empleado)}</b>.<br><br>Total: <b>${formatearMoneda(data.total)}</b> cargado para deducción en nómina.<br><small class="text-muted">Separación contable estricta: No se suma a la recaudación de caja diaria.</small>`,
 
                 icon: "success",
 
@@ -956,7 +958,7 @@ async function confirmarConsumoInterno() {
 
         } else {
 
-            swalErrorBootstrap.fire({
+            swalDangerBootstrap.fire({
 
                 title: "Error al registrar",
 
@@ -974,7 +976,7 @@ async function confirmarConsumoInterno() {
 
         console.error(err);
 
-        swalErrorBootstrap.fire({
+        swalDangerBootstrap.fire({
 
             title: "Error de comunicación",
 
@@ -1332,7 +1334,7 @@ async function ejecutarDespachoTicketBackend(datos) {
         }
 
         if (resp.status === 401 || data.sesion_expirada) {
-            swalErrorBootstrap.fire({
+            swalDangerBootstrap.fire({
                 title: "Sesión expirada",
                 text: data.error || "Debes iniciar sesión nuevamente para emitir la comanda.",
                 icon: "warning",
@@ -1342,7 +1344,7 @@ async function ejecutarDespachoTicketBackend(datos) {
         }
 
         if (!resp.ok || !data.ok) {
-            swalErrorBootstrap.fire({
+            swalDangerBootstrap.fire({
                 title: "No se pudo emitir la comanda",
                 text: data.error || "Verifica que tu caja esté habilitada e intenta nuevamente.",
                 icon: "error",
@@ -1406,7 +1408,7 @@ async function ejecutarDespachoTicketBackend(datos) {
 
     } catch (err) {
         console.error(err);
-        swalErrorBootstrap.fire({
+        swalDangerBootstrap.fire({
             title: "Error de conexión",
             text: "No fue posible conectar con el servidor central. Intenta nuevamente.",
             icon: "error",
