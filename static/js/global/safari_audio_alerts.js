@@ -406,6 +406,7 @@
             }
 
             toastEl.id = toastId;
+            toastEl.dataset.readyKeys = String(item.key || '');
             toastEl.className = 'safari-ready-toast rounded-4';
             toastEl.setAttribute('popover', 'manual');
             toastEl.setAttribute('role', 'status');
@@ -435,8 +436,8 @@
             closeBtn.type = 'button';
             closeBtn.className = 'btn-close safari-toast-close-btn';
             closeBtn.setAttribute('aria-label', 'Cerrar aviso de pedido listo');
-            closeBtn.setAttribute('popovertarget', toastId);
-            closeBtn.setAttribute('popovertargetaction', 'hide');
+            closeBtn.setAttribute('aria-label', 'Marcar leído el aviso de pedido listo');
+            closeBtn.title = 'Marcar leído';
 
             header.appendChild(titleWrap);
             header.appendChild(closeBtn);
@@ -471,7 +472,12 @@
                 }, 12000);
             }
 
-            closeBtn.addEventListener('click', () => dismissToast(true));
+            closeBtn.addEventListener('click', async () => {
+                closeBtn.disabled = true;
+                const estacion = String(item.key || '').split(':')[1] || 'TODAS';
+                if (await global.SafariSync.acknowledge(item.pedido_id, estacion)) dismissToast(true);
+                else closeBtn.disabled = false;
+            });
             toastEl.addEventListener('mouseenter', () => clearTimeout(hideTimer));
             toastEl.addEventListener('mouseleave', scheduleAutoHide);
             toastEl.addEventListener('focusin', () => clearTimeout(hideTimer));
@@ -577,13 +583,15 @@
                     return;
                 }
                 inFlight = true;
+                const revisionLecturas = global.SafariSync.revision;
                 try {
-                    const resp = await fetch('/api/sincronizacion/estado/', {
+                    const resp = await global.SafariSync.fetch('/api/sincronizacion/estado/', {
                         headers: { 'X-Requested-With': 'XMLHttpRequest' },
                         priority: 'low',
                     });
                     if (resp.ok) {
                         const delta = await resp.json();
+                        if (revisionLecturas !== global.SafariSync.revision) return;
                         if (delta.ok && Array.isArray(delta.listos_detalle)) {
                             const actuales = new Set(delta.listos_detalle.map((i) => i.key));
                             if (seenKeys === null) {

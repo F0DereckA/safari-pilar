@@ -815,3 +815,14 @@ body.safari-modo-sol .btn-modo-sol {
     border: 2px solid #78350f !important;
 }
 
+
+
+@media (max-width: 768px) {
+    :is(.mesero-top-bar, .mesa-card, .product-mesero-card, .comanda-mesero-panel) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+    :is(.mesero-top-bar, .pedido-listo-aviso) { flex-wrap: wrap; }
+    #contenedorCampanaListos .dropdown-menu { width: min(380px, calc(100vw - 2rem)); }
+}
+@media (max-width: 576px) {
+    .mesa-card { padding: .8rem; }
+    .pedido-listo-aviso > div { flex: 1 1 100%; }
+}

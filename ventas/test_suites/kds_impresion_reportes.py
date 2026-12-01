@@ -385,7 +385,8 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
         self.client.force_login(self.mesero_user)
         r_sync_c = self.client.get(reverse('api_sincronizacion_estado'))
         self.assertEqual(r_sync_c.status_code, 200)
-        self.assertEqual(r_sync_c.headers.get('Cache-Control'), 'no-store')
+        self.assertEqual(r_sync_c.headers.get('Cache-Control'), 'no-store, no-cache, must-revalidate, max-age=0, private')
+        self.assertEqual(r_sync_c.headers.get('Pragma'), 'no-cache')
         d_c = r_sync_c.json()
         keys_c = [item['key'] for item in d_c.get('listos_detalle', [])]
         self.assertIn(f'{ped_mixto.id}:COCINA', keys_c)

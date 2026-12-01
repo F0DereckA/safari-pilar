@@ -8,117 +8,6 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
-document.addEventListener('DOMContentLoaded', function () {
-    const dropdownAlertasBtn = document.getElementById('dropdownAlertas');
-    if (!dropdownAlertasBtn) return;
-
-    const csrfToken = document.querySelector('#formCsrfAlertas [name=csrfmiddlewaretoken]')?.value || '';
-
-    function marcarAlertasLeidas(alertaId = 'todas') {
-        const formData = new FormData();
-        formData.append('accion', 'marcar_leida_alerta');
-        formData.append('alerta_id', alertaId);
-
-        fetch(document.getElementById('formCsrfAlertas')?.getAttribute('action') || window.location.pathname, {
-            method: 'POST',
-            headers: {
-                'X-CSRFToken': csrfToken,
-                'X-Requested-With': 'XMLHttpRequest'
-            },
-            body: formData
-        })
-        .then(res => res.json())
-        .then(data => {
-            if (data.status === 'ok') {
-                if (alertaId === 'todas') {
-                    // Ocultar suavemente el badge contador de la campana
-                    const badgeCount = document.getElementById('badgeAlertasCount');
-                    if (badgeCount) {
-                        badgeCount.style.transition = 'all 0.3s ease';
-                        badgeCount.style.opacity = '0';
-                        badgeCount.style.transform = 'scale(0.5)';
-                        setTimeout(() => { badgeCount.remove(); }, 300);
-                    }
-
-                    // Actualizar badge interior
-                    const badgeEstado = document.getElementById('badgeAlertasEstado');
-                    if (badgeEstado) {
-                        badgeEstado.className = 'badge bg-success-subtle text-success-emphasis rounded-pill px-2 py-1 small fw-bold';
-                        badgeEstado.textContent = 'Al día';
-                    }
-
-                    // Ocultar botón de marcar todas
-                    const btnMarcar = document.getElementById('btnMarcarTodasLeidas');
-                    if (btnMarcar) btnMarcar.remove();
-
-                    // Quitar etiquetas NUEVA y botones individuales
-                    document.querySelectorAll('.badge-alerta-nueva').forEach(el => el.remove());
-                    document.querySelectorAll('.btn-descartar-alerta').forEach(el => el.remove());
-                    document.querySelectorAll('.alerta-item').forEach(el => {
-                        el.classList.remove('border-warning');
-                        el.classList.add('border-light-subtle', 'text-muted');
-                    });
-                } else {
-                    // Si se descartó una individual
-                    const item = document.getElementById(`alerta-item-${alertaId}`);
-                    if (item) {
-                        item.querySelector('.badge-alerta-nueva')?.remove();
-                        item.querySelector('.btn-descartar-alerta')?.remove();
-                        item.classList.remove('border-warning');
-                        item.classList.add('border-light-subtle', 'text-muted');
-                    }
-                    const badgeCount = document.getElementById('badgeAlertasCount');
-                    if (badgeCount) {
-                        if (data.pendientes > 0) {
-                            badgeCount.textContent = data.pendientes;
-                        } else {
-                            badgeCount.remove();
-                            const badgeEstado = document.getElementById('badgeAlertasEstado');
-                            if (badgeEstado) {
-                                badgeEstado.className = 'badge bg-success-subtle text-success-emphasis rounded-pill px-2 py-1 small fw-bold';
-                                badgeEstado.textContent = 'Al día';
-                            }
-                            const btnMarcar = document.getElementById('btnMarcarTodasLeidas');
-                            if (btnMarcar) btnMarcar.remove();
-                        }
-                    }
-                }
-            }
-        })
-        .catch(err => console.error('Error al actualizar alertas:', err));
-    }
-
-    // 1. Al abrir el dropdown de alertas, marcarlas automáticamente como leídas
-    const dropdownElement = dropdownAlertasBtn.closest('.dropdown');
-    if (dropdownElement) {
-        dropdownElement.addEventListener('show.bs.dropdown', function () {
-            const badgeCount = document.getElementById('badgeAlertasCount');
-            if (badgeCount) {
-                marcarAlertasLeidas('todas');
-            }
-        });
-    }
-
-    // 2. Botón explícito "Marcar leídas"
-    const btnMarcarTodas = document.getElementById('btnMarcarTodasLeidas');
-    if (btnMarcarTodas) {
-        btnMarcarTodas.addEventListener('click', function (e) {
-            e.stopPropagation();
-            marcarAlertasLeidas('todas');
-        });
-    }
-
-    // 3. Botones individuales para descartar/leer una alerta específica
-    document.addEventListener('click', function (e) {
-        const btn = e.target.closest('.btn-descartar-alerta');
-        if (btn) {
-            e.stopPropagation();
-            const alertaId = btn.getAttribute('data-alerta-id');
-            marcarAlertasLeidas(alertaId);
-        }
-    });
-});
-
 // Sincronización delta-first del panel principal de Administración (ahorra CPU en producción)
 let actualizandoAdminLive = false;
 let ultimaVersionDeltaAdmin = null;
@@ -142,23 +31,22 @@ async function autoActualizarAdminLive() {
     const scrollPos = window.scrollY;
 
     try {
+        let versionPendiente = null;
+        const revisionLecturas = window.SafariSync.revision;
         let debeRecargarDom = false;
         try {
-            const deltaResp = await fetch('/api/sincronizacion/estado/?zona=ADMIN', {
+            const deltaResp = await window.SafariSync.fetch('/api/sincronizacion/estado/?zona=ADMIN', {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
                 priority: 'low',
             });
+            if (!deltaResp.ok) throw new Error('Estado temporalmente no disponible');
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
                 if (delta.ok) {
-                    if (ultimaVersionDeltaAdmin === null) {
-                        ultimaVersionDeltaAdmin = delta.version;
-                        return;
-                    }
                     if (ultimaVersionDeltaAdmin === delta.version) {
                         return; // Sin cambios reales: evitar get_locales_data() y HTML parse
                     }
-                    ultimaVersionDeltaAdmin = delta.version;
+                    versionPendiente = delta.version;
                     debeRecargarDom = true;
                 }
             }
@@ -168,7 +56,7 @@ async function autoActualizarAdminLive() {
 
         if (!debeRecargarDom) return;
 
-        const resp = await fetch(window.location.href, {
+        const resp = await window.SafariSync.fetch(window.location.href, {
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
             priority: 'low',
         });
@@ -176,6 +64,9 @@ async function autoActualizarAdminLive() {
         const html = await resp.text();
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
+        if (!doc.getElementById('contenedorAdminEnVivo')) throw new Error('Respuesta de pantalla incompleta');
+        if (revisionLecturas !== window.SafariSync.revision) return;
+        window.SafariSync.reconcileReady(doc);
 
         const nuevoCont = doc.getElementById('contenedorAdminEnVivo');
         const actualCont = document.getElementById('contenedorAdminEnVivo');
@@ -183,13 +74,14 @@ async function autoActualizarAdminLive() {
             actualCont.innerHTML = nuevoCont.innerHTML;
         }
 
-        const nA = doc.getElementById('badgeAlertasCount');
-        const aA = document.getElementById('badgeAlertasCount');
-        if (nA && aA && nA.innerText !== aA.innerText) {
-            aA.innerText = nA.innerText;
+        const nextBell = doc.getElementById('contenedorAlertasAdmin');
+        const currentBell = document.getElementById('contenedorAlertasAdmin');
+        if (nextBell && currentBell && !currentBell.querySelector('.dropdown-menu.show')) {
+            currentBell.innerHTML = nextBell.innerHTML;
         }
 
         window.scrollTo(0, scrollPos);
+        if (versionPendiente !== null) ultimaVersionDeltaAdmin = versionPendiente;
     } catch (e) {
         // Silencioso ante contingencias de red
     } finally {
@@ -206,3 +98,8 @@ document.addEventListener('visibilitychange', () => {
         autoActualizarAdminLive();
     }
 });
+
+document.addEventListener('safari:alertas-leidas', () => { ultimaVersionDeltaAdmin = null; autoActualizarAdminLive(); });
+document.addEventListener('hidden.bs.dropdown', () => { ultimaVersionDeltaAdmin = null; autoActualizarAdminLive(); });
+
+window.addEventListener('online', () => autoActualizarAdminLive());

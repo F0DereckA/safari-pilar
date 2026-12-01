@@ -969,9 +969,9 @@ function actualizarTotalConRedondeo() {
     let ajusteRedondeo = 0;
     if (metodo === 'EFECTIVO') {
         const resto = totalSinRedondeo % 10;
-        if (resto >= 1 && resto <= 4) {
+        if (resto >= 1 && resto <= 5) {
             ajusteRedondeo = -resto;
-        } else if (resto >= 5 && resto <= 9) {
+        } else if (resto >= 6 && resto <= 9) {
             ajusteRedondeo = 10 - resto;
         }
     }
@@ -1319,6 +1319,8 @@ async function autoSincronizarMesasMesero(forzar = false) {
     sincronizandoMesas = true;
 
     try {
+        let versionPendiente = null;
+        const revisionLecturas = window.SafariSync.revision;
         // 1. Paso Delta Liviano: Verificar cambios y detectar al instante pedidos listos
         const deltaUrl = '/api/sincronizacion/estado/' + window.location.search;
         let debeActualizar = forzar;
@@ -1326,9 +1328,11 @@ async function autoSincronizarMesasMesero(forzar = false) {
         try {
             const deltaOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
             if (!forzar) deltaOpts.priority = 'low';
-            const deltaResp = await fetch(deltaUrl, deltaOpts);
+            const deltaResp = await window.SafariSync.fetch(deltaUrl, deltaOpts);
+            if (!deltaResp.ok) throw new Error('Estado temporalmente no disponible');
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
+                if (revisionLecturas !== window.SafariSync.revision) return;
                 if (delta.ok) {
                     // Disparar campana y notificación visual INMEDIATAMENTE desde el delta JSON
                     if (Array.isArray(delta.listos_detalle)) {
@@ -1338,7 +1342,7 @@ async function autoSincronizarMesasMesero(forzar = false) {
                     if (!forzar && ultimaVersionDeltaMesero && ultimaVersionDeltaMesero === delta.version) {
                         return; // Estado idéntico, ahorra descarga HTML
                     }
-                    ultimaVersionDeltaMesero = delta.version;
+                    versionPendiente = delta.version;
                     debeActualizar = true;
                 }
             }
@@ -1352,12 +1356,15 @@ async function autoSincronizarMesasMesero(forzar = false) {
 
         const domOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
         if (!forzar) domOpts.priority = 'low';
-        const resp = await fetch(window.location.href, domOpts);
+        const resp = await window.SafariSync.fetch(window.location.href, domOpts);
         if (!resp.ok) return;
 
         const textoHtml = await resp.text();
         const parser = new DOMParser();
         const doc = parser.parseFromString(textoHtml, 'text/html');
+        if (!doc.getElementById('meseroConfigData')) throw new Error('Respuesta de pantalla incompleta');
+        if (revisionLecturas !== window.SafariSync.revision) return;
+        window.SafariSync.reconcileReady(doc);
 
         // 1. Actualizar datos vivos de cuentas abiertas, comandas activas y estado de apertura de caja
         const estadoAperturaPrevio = puedeAtenderSalonMesero();
@@ -1433,6 +1440,7 @@ async function autoSincronizarMesasMesero(forzar = false) {
             }
             actualizarEstadoCuentaMesa(mesaSeleccionada.id);
         }
+        if (versionPendiente !== null) ultimaVersionDeltaMesero = versionPendiente;
     } catch (err) {
         // Silencioso ante contingencias de red
     } finally {
@@ -1553,3 +1561,8 @@ if (document.readyState === 'loading') {
     inicializarMonitorRedSalón();
     inicializarAudioYBusMesero();
 }
+
+document.addEventListener('safari:aviso-leido', () => autoSincronizarMesasMesero(true));
+document.addEventListener('hidden.bs.dropdown', () => autoSincronizarMesasMesero(true));
+
+window.addEventListener('online', () => autoSincronizarMesasMesero(true));

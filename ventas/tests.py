@@ -45,3 +45,5 @@ __all__ = [
     'TicketsImpresionYTiemposAtencionTests',
     'ReportesEstadisticasYGestionAdminTests',
 ]
+
+from ventas.test_suites.regresiones_produccion import RegresionesProduccionTests  # noqa: F401

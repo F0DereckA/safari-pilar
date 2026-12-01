@@ -1,5 +1,26 @@
 # AI_CONTEXT
 
+## Última intervención verificada — 2026-12-01
+
+Esta sección prevalece sobre las cifras históricas de las secciones posteriores.
+
+- Se aplicó al proyecto local el parche visual, de sincronización y caja preparado sobre `ad73976`.
+- Avisos de pedidos listos persistidos por usuario y estación; lectura protegida por rol, CSRF y local. Leer no entrega ni cobra el pedido.
+- Polling sin caché, con timeout, reintentos y confirmación de versión después de actualizar la pantalla.
+- Modal de arqueo desplazable, ajustes responsive por zona, validación transaccional de consumos y bloqueo de reapertura de cajas cerradas.
+- `manage.py check`: **0 incidencias**. `manage.py test ventas --noinput`: **65/65 métodos aprobados**, incluidos los 55 previos y 10 regresiones nuevas.
+- Verificador de JavaScript: **9/9 grupos aprobados**: polling de cinco pantallas, monitor POS secundario, lectura con CSRF/DOM/contador, redondeo y botones reales de la campana administrativa. Reproduce carreras entre lectura y respuestas antiguas. Compatible con saltos de línea Windows. Los 28 JavaScript estáticos pasan sintaxis; `git diff --check` limpio.
+- Migraciones de `ventas`: **30 aplicadas**; `0030_lectura_pedido_listo` aplicada localmente. `makemigrations --check --dry-run`: sin cambios pendientes.
+- Base local verificada: **SQLite**, **27 modelos**, **29 tablas propias** (incluidas 2 M2M) y **39 tablas totales**. Roles actuales: `ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`, `BARRA`.
+- Respaldo previo de código y SQLite en `backups/`; `.env` y `db.sqlite3` siguen fuera del índice Git.
+- El entorno permite editar el proyecto, pero impide escribir en `.git`; el checkpoint local falló y se continuó con un ZIP, sin cumplir el orden solicitado por el usuario. Posteriormente se recuperó el estado previo exacto `ad73976` y se creó en GitHub el commit de seguridad `299f154664d541ac8558f1cfd07b80eab7f03e5a`, rama `respaldo-pre-fix-20261201`. Se creó después de los cambios locales, sin retrofecharlo. Las correcciones siguen locales, sin publicar en `main` ni desplegar en PythonAnywhere.
+- Revisión aislada reproducible: `py scripts/verificar_pre_despliegue.py --servir`, SQLite en memoria, usuarios ficticios sin contraseña utilizable y acceso solo por loopback; no toca ventas reales. Al pasar de 1 a 21 comandas, el número de consultas se mantiene constante: Administrador 14, Cajero 13, Mesero 14, Cocina 8, Barra 8, delta 14 y Consumos 13 (incluye autenticación del cliente de prueba).
+- Revisión visual parcial en navegador: el modal de cierre mantiene su botón visible al 100% en 1366×768, 768×1024, 576×812, 375×812 y 320×700. La lectura de Mesero desaparece y persiste tras recargar. Se detectaron y corrigieron desbordes a 320 px y un selector incorrecto del botón administrativo; falta comprobar esas últimas correcciones con el servidor reiniciado. No se afirman resultados de workers reales de PythonAnywhere.
+- Redondeo normal de efectivo corregido en backend y tres flujos JS: terminaciones 1–5 bajan y 6–9 suben. Se conserva la promoción comercial de moneda física exacta. Los textos del arqueo aclaran que las monedas de $1 y $5 conservan su valor. La prueba antigua de $1.995 se corrigió a $1.990 y se añadió el caso $10.005.
+- Perfil de producción simulado localmente: `check --deploy` sin advertencias, `collectstatic` en carpeta aislada y arranque WSGI correctos. Falta verificar la configuración, base y workers del servidor real antes de publicar.
+- La imagen de entrega suelta en la raíz se conservó en `cosas para entregas futuras/`, sin debilitar la prueba de arquitectura.
+- El benchmark y los recuentos antiguos que siguen a continuación son históricos y no fueron repetidos en esta intervención.
+
 ## 1. PROYECTO
 - **nombre:** Venta_safari
 - **tipo:** Web (Django)

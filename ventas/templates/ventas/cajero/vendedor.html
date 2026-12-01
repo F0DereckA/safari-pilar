@@ -15,8 +15,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
     
     <!-- Estilos Externos Modulares -->
-    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=4.0">
-    <link rel="stylesheet" href="{% static 'css/cajero/vendedor.css' %}?v=4.1">
+    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
+    <link rel="stylesheet" href="{% static 'css/cajero/vendedor.css' %}?v=20261201-r3">
 </head>
 <body class="d-flex flex-column min-vh-100">
 
@@ -135,13 +135,18 @@
                         <span class="badge bg-warning text-dark px-3 py-2 fw-bold rounded-pill mb-2">
                             <i class="bi bi-cash-stack me-1"></i> REQUERIMIENTO OPERATIVO 
                         </span>
-                        <h2 class="h3 fw-bold text-dark mb-2">Apertura de Caja Individual Requerida</h2>
+                        <h2 class="h3 fw-bold text-dark mb-2">{% if caja_cerrada_jornada %}Cierre de Caja Pendiente de Revisión{% else %}Apertura de Caja Individual Requerida{% endif %}</h2>
+                        {% if caja_cerrada_jornada %}
+                        <p class="text-muted mb-2">No puedes abrir otra caja en esta jornada. Solicita al Administrador que revise y valide el cierre anterior. Solo se permite una caja por cajero y jornada.</p>
+                        {% endif %}
                         <p class="text-muted mb-0">
+                            {% if not caja_cerrada_jornada %}
                             La <strong>Jornada #{{ jornada_activa.id }}</strong> se encuentra activa (abierta por {{ jornada_activa.usuario_apertura.get_full_name|default:jornada_activa.usuario_apertura.username }}). Para comenzar tu turno de cobro y emisión de tickets, debes ingresar tu fondo de sencillo y abrir tu caja individual.
+                            {% else %}La jornada sigue activa y tu caja está cerrada.{% endif %}
                         </p>
                     </div>
                     <div class="col-lg-4 text-lg-end mt-3 mt-lg-0">
-                        <button type="button" class="btn btn-warning text-dark fw-bold rounded-pill px-4 py-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalAbrirCaja">
+                        <button type="button" class="btn btn-warning text-dark fw-bold rounded-pill px-4 py-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalAbrirCaja" {% if caja_cerrada_jornada %}disabled aria-disabled="true"{% endif %}>
                             <i class="bi bi-cash-coin me-2"></i> Abrir Mi Caja Individual
                         </button>
                     </div>
@@ -634,7 +639,7 @@
     <!-- MODAL 3: CIERRE DE CAJA & ARQUEO DE CUADRATURA  -->
     {% if caja_activa %}
     <div class="modal fade" id="modalCerrarCaja" tabindex="-1" aria-labelledby="modalCerrarCajaLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">
                 <div class="modal-header text-white" style="background: linear-gradient(135deg, #a71d1d 0%, #7f1d1d 100%);">
                     <div>
@@ -698,8 +703,8 @@
                                 <div class="small">
                                     <strong>Normativa Oficial & Eventos Promocionales:</strong>
                                     <div class="text-muted mt-1">
-                                        • Según la <strong>Ley N° 20.956</strong> del Banco Central de Chile, las monedas de $1 y $5 salieron del cono monetario legal; el sistema las acepta y cuadra físicamente para eventos promocionales especiales (ej: segunda unidad a $1 peso).<br>
-                                        • El efectivo recaudado ya incluye la regla de redondeo (1 al 4 hacia abajo, 5 al 9 hacia arriba) aplicada a cada venta.
+                                        • Las monedas de $1 y $5 mantienen su valor. El sistema registra su recepción física en eventos promocionales configurados (ej: segunda unidad a $1 peso).<br>
+                                        • El efectivo recaudado ya incluye la regla de redondeo (1 al 5 hacia abajo, 6 al 9 hacia arriba) aplicada a cada venta.
                                     </div>
                                 </div>
                             </div>
@@ -1018,7 +1023,8 @@
     <div id="safariReadyAriaLive" class="visually-hidden" aria-live="assertive" aria-atomic="true"></div>
 
     <script src="{% static 'js/global/seguridad_sesion.js' %}?v=4.0"></script>
-    <script src="{% static 'js/global/safari_audio_alerts.js' %}?v=4.0"></script>
+    <script src="{% static 'js/global/safari_sync.js' %}?v=20261201-r4"></script>
+    <script src="{% static 'js/global/safari_audio_alerts.js' %}?v=20261201-r2"></script>
 
     <input type="hidden" id="csrfTokenVendedorGlobal" value="{{ csrf_token }}">
     <script id="pedidosCajeroData" type="application/json">{{ pedidos_cajero_json|safe }}</script>
@@ -1032,7 +1038,7 @@
         "esperadoEfectivo": {{ resumen_caja.total_efectivo_esperado|default:0|floatformat:"0u" }}
     }
     </script>
-    <script src="{% static 'js/cajero/vendedor.js' %}?v=4.0"></script>
+    <script src="{% static 'js/cajero/vendedor.js' %}?v=20261201-r5"></script>
     <footer class="py-3 text-center mt-auto safari-footer-institutional">
         <div class="container d-flex flex-column flex-md-row align-items-center justify-content-between gap-2">
             <div class="d-flex align-items-center justify-content-center gap-2">

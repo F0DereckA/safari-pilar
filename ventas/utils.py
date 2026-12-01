@@ -39,13 +39,13 @@ def calcular_redondeo_ley_20956(monto, metodo_pago='EFECTIVO', tiene_promo_moned
 
     """
 
-    Aplica la Regla de Redondeo para operaciones en efectivo (1 al 4 hacia abajo, 5 al 9 hacia arriba):
+    Aplica la Regla de Redondeo para operaciones en efectivo (1 al 5 hacia abajo, 6 al 9 hacia arriba):
 
-    - Cantidades que terminen en 1, 2, 3 o 4 se redondean hacia abajo a la decena inferior.
+    - Cantidades que terminen en 1, 2, 3, 4 o 5 se redondean hacia abajo a la decena inferior.
 
-    - Cantidades que terminen en 5, 6, 7, 8 o 9 se redondean hacia arriba a la decena superior.
+    - Cantidades que terminen en 6, 7, 8 o 9 se redondean hacia arriba a la decena superior.
 
-    - Excepción de Evento Promocional: Montos especiales de $1 a $5 pesos (ej. promoción 'segunda hamburguesa a $1 peso')
+    - Regla comercial del evento promocional: se conserva el cobro exacto configurado para monedas físicas.
 
       se cobran al valor exacto de la moneda promocional para permitir su recepción física y cuadratura en caja.
 
@@ -63,7 +63,7 @@ def calcular_redondeo_ley_20956(monto, metodo_pago='EFECTIVO', tiene_promo_moned
 
       $1.994 -> $1.990 (ajuste: -4)
 
-      $1.995 -> $2.000 (ajuste: +5)
+      $1.995 -> $1.990 (ajuste: -5)
 
       $2.000 -> $2.000 (ajuste: 0)
 
@@ -99,7 +99,7 @@ def calcular_redondeo_ley_20956(monto, metodo_pago='EFECTIVO', tiene_promo_moned
 
         final = monto_int
 
-    elif resto <= 4:
+    elif resto <= 5:
 
         ajuste = -resto
 
@@ -1565,281 +1565,78 @@ def reimprimir_ticket(ticket, usuario_solicitante=None):
 
 
 def registrar_consumo_interno(empleado, punto_venta, items, usuario_registro=None, tipo_consumo='FIADO', observaciones='', caja=None):
-
-    """
-
-    Registra consumos de personal / fiados con deducción por planilla (RF10).
-
-    - Valida que el colaborador esté activo en el sistema (RF10.1).
-
-    - Precios oficiales tomados estrictamente de Producto.precio_base en BD (RF10.2).
-
-    - Separación Contable Estricta (RF10.4): No se mezcla con ventas de clientes ni suma a recaudación de caja.
-
-    - Integridad y Atomicidad (RF10.5): Cabecera y detalles en transacción atómica.
-
-    """
-
-    from .models import ConsumoInterno, DetalleConsumoInterno, Producto, PuntoVenta
-
+    """RF10: valida referencias y precios de BD, sin crear ventas ni recaudar efectivo."""
     from django.contrib.auth.models import User
-
-    from decimal import Decimal
-
-
-
-    # 1. Validar colaborador (RF10.1)
-
-    if isinstance(empleado, (int, str)):
-
-        empleado_obj = User.objects.filter(id=empleado).select_related('perfil').first()
-
-    else:
-
-        empleado_obj = empleado
-
-
-
-    if not empleado_obj or not empleado_obj.is_active:
-
-        raise ValidationError("El trabajador seleccionado no existe o se encuentra inactivo.")
-
-
-
-    if hasattr(empleado_obj, 'perfil') and not empleado_obj.perfil.activo:
-
-        raise ValidationError("El perfil del colaborador se encuentra desactivado en el sistema.")
-
-
-
-    # 2. Validar local / punto de venta
-
-    if isinstance(punto_venta, (int, str)):
-
-        pv_obj = PuntoVenta.objects.filter(id=punto_venta, activo=True).first()
-
-    else:
-
-        pv_obj = punto_venta
-
-
-
-    if not pv_obj:
-
-        raise ValidationError("Punto de venta o local no válido.")
-
-
-
-    # 3. Validar productos y cantidades
-
-    if not items or not isinstance(items, (list, tuple)):
-
-        raise ValidationError("Debe incluir al menos un producto en el consumo interno.")
-
-
-
-    items_preparados = []
-
-    for it in items:
-
-        p_ref = it.get('producto') or it.get('producto_id') or it.get('id')
-
-        if isinstance(p_ref, Producto):
-
-            prod = p_ref
-
-        elif p_ref:
-
-            prod = Producto.objects.filter(id=p_ref, activo=True).first()
-
-        else:
-
-            p_nom = it.get('nombre')
-
-            prod = Producto.objects.filter(nombre=p_nom, activo=True).first() if p_nom else None
-
-
-
-        if not prod or not prod.activo:
-
-            raise ValidationError("Uno de los productos solicitados no existe o está inactivo.")
-
-
-
-        try:
-
-            cant = int(it.get('cantidad', 1))
-
-            if cant <= 0:
-
-                raise ValueError()
-
-        except (ValueError, TypeError):
-
-            raise ValidationError(f"La cantidad para '{prod.nombre}' debe ser un entero positivo mayor a cero.")
-
-
-
-        # Precio oficial tomado de BD (RF10.2)
-
-        precio_unitario = Decimal(str(prod.precio_base))
-
-        subtotal = precio_unitario * cant
-
-        items_preparados.append({
-
-            'producto': prod,
-
-            'cantidad': cant,
-
-            'precio_unitario': precio_unitario,
-
-            'subtotal': subtotal
-
-        })
-
-
-
-    total_consumo = sum(item['subtotal'] for item in items_preparados)
-
-
-
-    # 3.1. Blindaje Anti-Fraude y Control de Riesgo Crediticio en Fiados
-
-    saldo_actual = Decimal('0')
-
-    if tipo_consumo == 'FIADO':
-
-        es_admin_registrador = usuario_registro and (
-
-            usuario_registro.is_staff or 
-
-            getattr(getattr(usuario_registro, 'perfil', None), 'rol', '') == 'ADMINISTRADOR'
-
-        )
-
-
-
-        # Regla 1: Un cajero no puede auto-otorgarse fiados a sí mismo sin supervisión
-
-        if usuario_registro and usuario_registro.id == empleado_obj.id and not es_admin_registrador:
-
-            raise ValidationError(
-
-                "Control Interno Anti-Fraude: No está permitido auto-otorgarse fiados a sí mismo. "
-
-                "Requiere autorización de un administrador o supervisor de turno."
-
-            )
-
-
-
-        # Regla 2: Límite de Crédito Preventivo ($100.000 CLP acumulados)
-
-        saldo_actual = ConsumoInterno.objects.filter(
-
-            empleado=empleado_obj,
-
-            estado='REGISTRADO'
-
-        ).aggregate(s=Sum('total'))['s'] or Decimal('0')
-
-
-
-        LIMITE_MAX_FIADO = Decimal('100000')
-
-        if (saldo_actual + total_consumo) > LIMITE_MAX_FIADO and not es_admin_registrador:
-
-            nombre_emp = empleado_obj.get_full_name() or empleado_obj.username
-
-            raise ValidationError(
-
-                f"Alerta de Riesgo Crediticio: El colaborador '{nombre_emp}' acumula un saldo pendiente de "
-
-                f"${int(saldo_actual):,} CLP. Con este consumo de ${int(total_consumo):,} CLP supera el límite máximo "
-
-                f"autorizado de ${int(LIMITE_MAX_FIADO):,} CLP. Requiere liquidación por nómina o visación de Administración."
-
-            )
-
-
-
-    # 4. Transacción atómica e integridad financiera
+    from django.db.models import Q
+    from .models import AlertaTraslado, Caja, ConsumoInterno, DetalleConsumoInterno, Producto, PuntoVenta
+
+    def id_valido(ref):
+        ref = getattr(ref, 'pk', ref)
+        if isinstance(ref, bool) or not str(ref).isdigit() or int(ref) <= 0:
+            raise ValidationError('Identificador de colaborador, local o producto inválido.')
+        return int(ref)
+
+    tipo_consumo = str(tipo_consumo).upper()
+    if tipo_consumo not in dict(ConsumoInterno.TIPOS_CONSUMO):
+        raise ValidationError('Tipo de consumo interno inválido.')
+    if not isinstance(items, (list, tuple)) or not items or len(items) > 200:
+        raise ValidationError('Debe incluir entre 1 y 200 productos en el consumo interno.')
+    referencias = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValidationError('Cada producto debe incluir un identificador y una cantidad.')
+        ref = item.get('producto') or item.get('producto_id') or item.get('id')
+        referencias.append((id_valido(ref) if ref else None, item.get('nombre')))
 
     with transaction.atomic():
-
-        consumo = ConsumoInterno.objects.create(
-
-            empleado=empleado_obj,
-
-            punto_venta=pv_obj,
-
-            caja=caja,
-
-            registrado_por=usuario_registro,
-
-            tipo_consumo=tipo_consumo,
-
-            total=total_consumo,
-
-            estado='REGISTRADO',
-
-            observaciones=str(observaciones).strip()[:500] if observaciones else None
-
-        )
-
-
-
-        # Regla 3: Auditoría Forense Automática para Fiados Relevantes
-
-        if tipo_consumo == 'FIADO' and (total_consumo >= Decimal('15000') or (saldo_actual + total_consumo) >= Decimal('40000')):
-
-            from .models import AlertaTraslado
-
-            nombre_emp = empleado_obj.get_full_name() or empleado_obj.username
-
-            reg_username = usuario_registro.username if usuario_registro else 'Sistema'
-
-            AlertaTraslado.objects.create(
-
-                empleado=usuario_registro if usuario_registro else empleado_obj,
-
-                punto_venta_origen=pv_obj,
-
-                punto_venta_destino=pv_obj,
-
-                autorizado_por=usuario_registro if usuario_registro else empleado_obj,
-
-                motivo=f"[AUDITORÍA FIADOS / CRÉDITO] Colaborador '{nombre_emp}': Fiado por ${int(total_consumo):,} CLP en {pv_obj.nombre}. Saldo total: ${int(saldo_actual + total_consumo):,} CLP. Registró: {reg_username}."[:255]
-
-            )
-
-
-
-        detalles_a_crear = [
-
-            DetalleConsumoInterno(
-
-                consumo=consumo,
-
-                producto=item['producto'],
-
-                cantidad=item['cantidad'],
-
-                precio_unitario=item['precio_unitario'],
-
-                subtotal=item['subtotal']
-
-            )
-
-            for item in items_preparados
-
-        ]
-
-        DetalleConsumoInterno.objects.bulk_create(detalles_a_crear)
-
-
-
+        # Serializa el límite de crédito del mismo colaborador entre workers.
+        empleado_obj = User.objects.select_for_update().filter(pk=id_valido(empleado)).first()
+        if not empleado_obj or not empleado_obj.is_active:
+            raise ValidationError('El trabajador seleccionado no existe o se encuentra inactivo.')
+        perfil = getattr(empleado_obj, 'perfil', None)
+        if not perfil or not perfil.activo:
+            raise ValidationError('El perfil del colaborador se encuentra desactivado en el sistema.')
+        pv_obj = PuntoVenta.objects.filter(pk=id_valido(punto_venta), activo=True).first()
+        if not pv_obj:
+            raise ValidationError('Punto de venta o local no válido.')
+        if caja is not None:
+            caja = Caja.objects.select_for_update().filter(pk=id_valido(caja), punto_venta=pv_obj, estado='ABIERTA', jornada__estado='ABIERTA', jornada__fecha=timezone.localdate()).first()
+            if not caja or (usuario_registro and caja.cajero_id != usuario_registro.id):
+                raise ValidationError('La caja del consumo debe estar abierta y pertenecer al cajero y local actuales.')
+        ids = [pid for pid, nombre in referencias if pid]
+        nombres = [nombre for pid, nombre in referencias if not pid and isinstance(nombre, str)]
+        productos = list(Producto.objects.filter(Q(pk__in=ids) | Q(nombre__in=nombres)).only('id', 'nombre', 'precio_base', 'activo'))
+        por_id = {p.id: p for p in productos}
+        por_nombre = {p.nombre: p for p in productos}
+        disponibles = set(Producto.objects.filter(Q(puntos_venta=pv_obj) | Q(menus__punto_venta=pv_obj, menus__activo=True), pk__in=[p.id for p in productos]).values_list('id', flat=True))
+        preparados = []
+        for item, (pid, nombre) in zip(items, referencias):
+            prod = por_id.get(pid) if pid else por_nombre.get(nombre)
+            if not prod or not prod.activo:
+                raise ValidationError('Uno de los productos solicitados no existe o está inactivo.')
+            if prod.id not in disponibles:
+                raise ValidationError(f"El producto '{prod.nombre}' no está disponible en este local.")
+            cantidad = item.get('cantidad', 1)
+            if isinstance(cantidad, bool) or not str(cantidad).isdigit() or not 1 <= int(cantidad) <= 999:
+                raise ValidationError(f"La cantidad para '{prod.nombre}' debe ser un entero entre 1 y 999.")
+            cantidad = int(cantidad)
+            subtotal = prod.precio_base * cantidad
+            preparados.append((prod, cantidad, subtotal))
+        total = sum((subtotal for prod, cantidad, subtotal in preparados), Decimal('0'))
+        if total <= 0 or total > Decimal('99999999.99'):
+            raise ValidationError('El total del consumo está fuera del rango permitido.')
+        es_admin = bool(usuario_registro and (usuario_registro.is_superuser or getattr(getattr(usuario_registro, 'perfil', None), 'rol', '') == 'ADMINISTRADOR'))
+        saldo = Decimal('0')
+        if tipo_consumo == 'FIADO':
+            if usuario_registro and usuario_registro.pk == empleado_obj.pk and not es_admin:
+                raise ValidationError('Control interno anti-fraude: no está permitido auto-otorgarse fiados sin Administración.')
+            saldo = ConsumoInterno.objects.filter(empleado=empleado_obj, estado='REGISTRADO').aggregate(s=Sum('total'))['s'] or Decimal('0')
+            if saldo + total > Decimal('100000') and not es_admin:
+                raise ValidationError('El consumo supera el límite de crédito de $100.000 CLP. Requiere autorización de Administración.')
+        consumo = ConsumoInterno.objects.create(empleado=empleado_obj, punto_venta=pv_obj, caja=caja, registrado_por=usuario_registro, tipo_consumo=tipo_consumo, total=total, observaciones=str(observaciones or '').strip()[:500])
+        DetalleConsumoInterno.objects.bulk_create([DetalleConsumoInterno(consumo=consumo, producto=prod, cantidad=cantidad, precio_unitario=prod.precio_base, subtotal=subtotal) for prod, cantidad, subtotal in preparados])
+        if tipo_consumo == 'FIADO' and (total >= Decimal('15000') or saldo + total >= Decimal('40000')):
+            AlertaTraslado.objects.create(empleado=usuario_registro or empleado_obj, punto_venta_origen=pv_obj, punto_venta_destino=pv_obj, autorizado_por=usuario_registro or empleado_obj, motivo=f"[AUDITORÍA FIADOS / CRÉDITO] Colaborador '{empleado_obj.get_full_name() or empleado_obj.username}': Fiado por ${int(total):,} CLP. Saldo total: ${int(saldo + total):,} CLP."[:255])
     return consumo
 
 

@@ -1123,3 +1123,23 @@ dialog.safari-cookie-dialog::backdrop {
         transform: none;
     }
 }
+
+
+/* Ajustes de contención: mantienen la identidad visual y permiten texto extenso. */
+@media (max-width: 768px) {
+    :where(.row > *, .d-flex > *, .d-grid > *, .card, .card-body, .modal-body) { min-width: 0; }
+    :where(.card, .modal-content, .alert, .dropdown-menu) { overflow-wrap: break-word; word-break: break-word; }
+    :where(header .container-fluid, header .container, .card-header, .modal-header, .modal-footer) { flex-wrap: wrap; gap: .5rem; }
+    .badge, .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    .dropdown-menu { min-width: 0 !important; max-width: calc(100vw - 2rem) !important; }
+    .table-responsive .table { table-layout: fixed; width: 100%; min-width: 0 !important; }
+    .table-responsive :is(th, td) { white-space: normal !important; overflow-wrap: anywhere; word-break: break-word; }
+    .table-responsive :is(th, td)[style*="width"] { width: auto !important; }
+    :where(input, select, textarea, .input-group) { min-width: 0; max-width: 100%; }
+}
+@media (max-width: 576px) {
+    .modal-dialog { margin: .5rem; }
+    :where(.card-title, .modal-title, .safari-ready-toast-title) { min-width: 0; overflow-wrap: anywhere; }
+    .safari-ready-toast { max-width: calc(100vw - 1rem); }
+    .table-responsive :is(th, td) { padding-left: .3rem; padding-right: .3rem; }
+}

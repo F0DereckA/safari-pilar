@@ -13,10 +13,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
-    
+
     <!-- Estilos Externos Modulares con Cache-Buster -->
-    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=3.1">
-    <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=3.7">
+    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
+    <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201">
 
     <!-- Estilo directo para asegurar renderizado inmediato del aura y cápsula -->
     <link rel="stylesheet" href="{% static 'css/administrador/panel_principal.css' %}">
@@ -739,9 +739,9 @@
     <script src="{% static 'js/global/filtro_tiempo_real.js' %}"></script>
 
     <!-- Script para Gestión Dinámica del Centro de Alertas -->
-    <form id="formCsrfAlertas" action="{% url 'administrador' %}" style="display:none;">{% csrf_token %}</form>
+
 
     <!-- Tarea 1: Auto-actualización fluida en tiempo real de paneles administrativos sin F5 con Scroll Lock -->
-    <script src="{% static 'js/administrador/panel_principal.js' %}"></script>
+    <script src="{% static 'js/administrador/panel_principal.js' %}?v=20261201"></script>
 </body>
 </html>

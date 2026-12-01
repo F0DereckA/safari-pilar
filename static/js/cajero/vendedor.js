@@ -274,8 +274,8 @@ async function cambiarEstadoTicket(pedidoId, nuevoEstado) {
         const ct = resp.headers.get('content-type') || '';
         const data = ct.includes('application/json') ? await resp.json() : {};
         if (resp.status === 401 || data.sesion_expirada) {
-            if (typeof swalErrorBootstrap !== 'undefined') {
-                swalErrorBootstrap.fire({ title: 'Sesión expirada', text: data.error || 'Inicia sesión nuevamente.', icon: 'warning' }).then(() => window.location.reload());
+            if (typeof swalDangerBootstrap !== 'undefined') {
+                swalDangerBootstrap.fire({ title: 'Sesión expirada', text: data.error || 'Inicia sesión nuevamente.', icon: 'warning' }).then(() => window.location.reload());
             }
             return;
         }
@@ -291,8 +291,8 @@ async function cambiarEstadoTicket(pedidoId, nuevoEstado) {
             if (typeof swalToast !== 'undefined') {
                 swalToast.fire({ icon: 'success', title: `Comanda #COM-${String(pedidoId).padStart(4, '0')} actualizada a ${data.estado_display}.` });
             }
-        } else if (typeof swalErrorBootstrap !== 'undefined') {
-            swalErrorBootstrap.fire({ title: 'No se pudo actualizar', text: data.mensaje || data.error || 'Error al cambiar estado.', icon: 'error' });
+        } else if (typeof swalDangerBootstrap !== 'undefined') {
+            swalDangerBootstrap.fire({ title: 'No se pudo actualizar', text: data.mensaje || data.error || 'Error al cambiar estado.', icon: 'error' });
         }
     } catch (e) {
         console.error(e);
@@ -466,9 +466,9 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
                 let ajusteRedondeo = 0;
                 if (metodo === 'EFECTIVO') {
                     const resto = totalSinRedondeo % 10;
-                    if (resto >= 1 && resto <= 4) {
+                    if (resto >= 1 && resto <= 5) {
                         ajusteRedondeo = -resto;
-                    } else if (resto >= 5 && resto <= 9) {
+                    } else if (resto >= 6 && resto <= 9) {
                         ajusteRedondeo = 10 - resto;
                     }
                 }
@@ -574,13 +574,13 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
         if (data.ok) {
             if (window.SafariSyncBus) window.SafariSyncBus.publish({ type: 'mesa_estado', mesa_id: mesaId });
             await autoActualizarVendedor(true);
-            swalSuccessBootstrap.fire({
+            swalWithBootstrapButtons.fire({
                 title: '¡Mesa Cobrada y Liberada!',
                 text: data.mensaje || `Cuenta de ${mesaNombre} pagada con éxito.`,
                 icon: 'success'
             });
         } else {
-            swalErrorBootstrap.fire({
+            swalDangerBootstrap.fire({
                 title: 'No se pudo cobrar',
                 text: data.error || 'Error al procesar el cobro de la mesa.',
                 icon: 'error'
@@ -668,15 +668,19 @@ async function autoActualizarVendedor(forzar = false) {
     }
     actualizandoVendedor = true;
     try {
+        let versionPendiente = null;
+        const revisionLecturas = window.SafariSync.revision;
         const deltaUrl = '/api/sincronizacion/estado/' + window.location.search;
         let debeActualizar = forzar;
 
         try {
             const deltaOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
             if (!forzar) deltaOpts.priority = 'low';
-            const deltaResp = await fetch(deltaUrl, deltaOpts);
+            const deltaResp = await window.SafariSync.fetch(deltaUrl, deltaOpts);
+            if (!deltaResp.ok) throw new Error('Estado temporalmente no disponible');
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
+                if (revisionLecturas !== window.SafariSync.revision) return;
                 if (delta.ok) {
                     // Notificación auditiva/visual INMEDIATA sin esperar recarga de HTML completo
                     if (Array.isArray(delta.listos_detalle)) {
@@ -690,7 +694,7 @@ async function autoActualizarVendedor(forzar = false) {
                     if (!forzar && ultimaVersionDeltaCajero && ultimaVersionDeltaCajero === delta.version) {
                         return; // Zero overhead: el estado no ha cambiado
                     }
-                    ultimaVersionDeltaCajero = delta.version;
+                    versionPendiente = delta.version;
                     debeActualizar = true;
                 }
             }
@@ -704,11 +708,14 @@ async function autoActualizarVendedor(forzar = false) {
 
         const domOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
         if (!forzar) domOpts.priority = 'low';
-        const resp = await fetch(window.location.href, domOpts);
+        const resp = await window.SafariSync.fetch(window.location.href, domOpts);
         if (!resp.ok) return;
         const html = await resp.text();
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
+        if (!doc.getElementById('vendedorConfigData')) throw new Error('Respuesta de pantalla incompleta');
+        if (revisionLecturas !== window.SafariSync.revision) return;
+        window.SafariSync.reconcileReady(doc);
 
         // Actualizar comandas activas
         pedidosCajero = leerPedidosDesdeScript(doc);
@@ -727,6 +734,7 @@ async function autoActualizarVendedor(forzar = false) {
         if (nuevasVentas && actualesVentas && nuevasVentas.innerHTML.trim() !== actualesVentas.innerHTML.trim()) {
             actualesVentas.innerHTML = nuevasVentas.innerHTML;
         }
+        if (versionPendiente !== null) ultimaVersionDeltaCajero = versionPendiente;
     } catch (err) {
         // Silencioso ante microcortes de red
     } finally {
@@ -1289,3 +1297,8 @@ if (document.readyState === 'loading') {
 } else {
     PosPinLock.init();
 }
+
+document.addEventListener('safari:aviso-leido', () => autoActualizarVendedor(true));
+document.addEventListener('hidden.bs.dropdown', () => autoActualizarVendedor(true));
+
+window.addEventListener('online', () => autoActualizarVendedor(true));

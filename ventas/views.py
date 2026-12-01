@@ -20,9 +20,10 @@ from django.contrib import messages
 
 from django.db import models, transaction
 
-from django.db.models import Sum, Count, Q, F
+from django.db.models import Sum, Count, Q, F, Prefetch
 
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 
 from django.core.cache import cache
 
@@ -58,6 +59,8 @@ logger = logging.getLogger(__name__)
 
 from .models import PuntoVenta, PerfilEmpleado, AlertaTraslado, Mesa, Jornada, Caja, Venta, DetalleVenta, Pedido, DetallePedido, Ticket, Categoria, Producto, Menu, Entrega, ConvenioHuesped, ConsumoHuesped, OfertaTemporada, ReasignacionMesa, PrecioEspecial, RegistroPrecioEspecial, PuntoImpresion, RegistroImpresion, ConsumoInterno, DetalleConsumoInterno, registrar_evento_consentimiento
 
+from .models import LecturaPedidoListo
+
 from .utils import (
 
     validar_y_calcular_precio_linea, registrar_precio_especial_auditoria,
@@ -78,6 +81,34 @@ from .utils import (
 
 
 
+
+
+
+def _estaciones_listas(pedido):
+    estaciones = pedido.get_estaciones_activas()
+    listas = [e for e in ('COCINA', 'BARRA') if e in estaciones and getattr(pedido, 'estado_' + e.lower()) == 'LISTO']
+    return listas or (['GENERAL'] if pedido.estado == 'LISTO' else [])
+
+
+def _claves_avisos_leidos(usuario, pedidos):
+    return {f"{pid}:{estacion}" for pid, estacion in LecturaPedidoListo.objects.filter(
+        usuario=usuario, pedido_id__in=[p.id for p in pedidos]
+    ).values_list('pedido_id', 'estacion')}
+
+
+def _marcar_alertas_leidas(request, local_id=None):
+    alertas = AlertaTraslado.objects.filter(leida=False)
+    if local_id is not None:
+        alertas = alertas.filter(Q(punto_venta_origen_id=local_id) | Q(punto_venta_destino_id=local_id))
+    alerta_id = request.POST.get('alerta_id', '')
+    if alerta_id != 'todas':
+        if not alerta_id.isdigit():
+            return JsonResponse({'ok': False, 'error': 'Identificador de alerta inválido.'}, status=400)
+        seleccion = alertas.filter(pk=int(alerta_id))
+    else:
+        seleccion = alertas
+    seleccion.update(leida=True)
+    return JsonResponse({'ok': True, 'status': 'ok', 'pendientes': alertas.count()})
 
 
 def get_locales_data():
@@ -104,7 +135,7 @@ def get_locales_data():
         Venta.objects.filter(fecha_hora__date=hoy)
         .exclude(estado__in=['ANULADA', 'CANCELADA'])
         .select_related('cajero', 'cajero__perfil', 'mesa')
-        .prefetch_related('detalles__producto__categoria')
+        .prefetch_related(Prefetch('detalles', queryset=DetalleVenta.objects.select_related('producto__categoria')))
         .order_by('-fecha_hora')
     ):
         ventas_por_local.setdefault(rv.punto_venta_id, []).append(rv)
@@ -1303,6 +1334,8 @@ def vendedor(request):
 
 
 
+    caja_cerrada_jornada = Caja.objects.filter(jornada=jornada_activa, cajero=request.user, estado='CERRADA').exists() if jornada_activa and not caja_activa else False
+
     perfil = getattr(request.user, 'perfil', None)
 
     punto_venta = perfil.punto_venta_actual if (perfil and perfil.punto_venta_actual) else PuntoVenta.objects.filter(activo=True).first()
@@ -1772,7 +1805,7 @@ def vendedor(request):
 
             'venta__mesa', 'venta__cajero', 'venta__caja'
 
-        ).prefetch_related('detalles__producto__categoria', 'tickets').order_by('-creado_en')
+        ).prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria'))).order_by('-creado_en')
 
 
 
@@ -1967,6 +2000,7 @@ def vendedor(request):
 
 
     context = {
+        'caja_cerrada_jornada': caja_cerrada_jornada,
 
         "jornada_activa": jornada_activa,
 
@@ -2292,13 +2326,15 @@ def abrir_caja(request):
 
                 jornada=jornada_activa,
 
-                cajero=request.user,
-
-                estado='ABIERTA'
+                cajero=request.user
 
             ).first()
 
 
+
+            if caja_existente and caja_existente.estado != 'ABIERTA':
+                messages.warning(request, "No puedes abrir una nueva caja en esta jornada. Solicita al Administrador que revise y valide el cierre anterior. Solo se permite una caja por cajero y jornada.")
+                return redirect('vendedor')
 
             if caja_existente:
 
@@ -2312,13 +2348,15 @@ def abrir_caja(request):
 
             try:
 
-                monto_apertura = float(monto_apertura_raw) if monto_apertura_raw else 0.0
+                monto_apertura = Decimal(monto_apertura_raw) if monto_apertura_raw else Decimal('0')
+                if not monto_apertura.is_finite() or monto_apertura > Decimal('99999999.99'):
+                    raise ValueError()
 
                 if monto_apertura < 0:
 
                     monto_apertura = 0.0
 
-            except ValueError:
+            except (ValueError, ArithmeticError):
 
                 monto_apertura = 0.0
 
@@ -2346,7 +2384,7 @@ def abrir_caja(request):
 
                 if monto_apertura == 0.0 and saldo_trasp > 0:
 
-                    monto_apertura = float(saldo_trasp)
+                    monto_apertura = saldo_trasp
 
                     if not obs_post:
 
@@ -2388,9 +2426,10 @@ def abrir_caja(request):
 
             messages.success(request, f"¡Tu {nueva_caja.nombre} ha sido habilitada en la Jornada #{jornada_activa.id}{fondo_txt}!")
 
-        else:
-
+        elif nueva_caja.estado == 'ABIERTA':
             messages.info(request, f"Ya tienes tu {nueva_caja.nombre} habilitada en la Jornada #{jornada_activa.id}.")
+        else:
+            messages.warning(request, "No se abrió una nueva caja: el Administrador debe revisar y validar el cierre anterior. Solo se permite una caja por cajero y jornada.")
 
         return redirect('vendedor')
 
@@ -3753,26 +3792,8 @@ def administrador(request):
         accion = request.POST.get('accion')
 
         if accion == 'marcar_leida_alerta':
+            return _marcar_alertas_leidas(request)
 
-            alerta_id = request.POST.get('alerta_id')
-
-            if alerta_id == 'todas':
-
-                AlertaTraslado.objects.filter(leida=False).update(leida=True)
-
-            elif alerta_id:
-
-                AlertaTraslado.objects.filter(id=alerta_id).update(leida=True)
-
-
-
-            if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', ''):
-
-                pendientes = AlertaTraslado.objects.filter(leida=False).count()
-
-                return JsonResponse({'status': 'ok', 'pendientes': pendientes})
-
-            return redirect('administrador')
 
 
 
@@ -4076,7 +4097,7 @@ def administrador(request):
 
     # Alertas recientes de traslado de personal y conteo de no leídas
 
-    alertas_traslado = AlertaTraslado.objects.select_related('empleado', 'punto_venta_origen', 'punto_venta_destino').order_by('-fecha_hora')[:5]
+    alertas_traslado = AlertaTraslado.objects.filter(leida=False).select_related('empleado', 'punto_venta_origen', 'punto_venta_destino', 'autorizado_por').order_by('-fecha_hora')[:5]
 
     total_alertas_no_leidas = AlertaTraslado.objects.filter(leida=False).count()
 
@@ -4159,38 +4180,8 @@ def administrador_local(request, local_id):
         accion = request.POST.get('accion')
 
         if accion == 'marcar_leida_alerta':
+            return _marcar_alertas_leidas(request, local_id=local_id)
 
-            alerta_id = request.POST.get('alerta_id')
-
-            if alerta_id == 'todas':
-
-                AlertaTraslado.objects.filter(
-
-                    models.Q(punto_venta_origen_id=local_id) | models.Q(punto_venta_destino_id=local_id),
-
-                    leida=False
-
-                ).update(leida=True)
-
-            elif alerta_id:
-
-                AlertaTraslado.objects.filter(id=alerta_id).update(leida=True)
-
-
-
-            if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', ''):
-
-                pendientes = AlertaTraslado.objects.filter(
-
-                    models.Q(punto_venta_origen_id=local_id) | models.Q(punto_venta_destino_id=local_id),
-
-                    leida=False
-
-                ).count()
-
-                return JsonResponse({'status': 'ok', 'pendientes': pendientes})
-
-            return redirect('administrador_local', local_id=local_id)
 
 
 
@@ -4222,7 +4213,7 @@ def administrador_local(request, local_id):
 
     # Alertas de traslado que involucran a este local (salientes o entrantes)
 
-    alertas_local = AlertaTraslado.objects.filter(
+    alertas_local = AlertaTraslado.objects.filter(leida=False).filter(
 
         models.Q(punto_venta_origen_id=local_id) | models.Q(punto_venta_destino_id=local_id)
 
@@ -4827,7 +4818,7 @@ def administrador_trabajadores(request):
 
     locales = PuntoVenta.objects.filter(activo=True).order_by('id')
 
-    alertas_recientes = AlertaTraslado.objects.select_related('empleado', 'punto_venta_origen', 'punto_venta_destino').order_by('-fecha_hora')[:12]
+    alertas_recientes = AlertaTraslado.objects.select_related('empleado', 'punto_venta_origen', 'punto_venta_destino', 'autorizado_por').order_by('-fecha_hora')[:12]
 
 
 
@@ -8100,13 +8091,13 @@ def mesero(request):
 
     # Mesas del local
 
-    mesas = Mesa.objects.filter(punto_venta=local_actual).order_by('id')
+    mesas = list(Mesa.objects.filter(punto_venta=local_actual).order_by('id'))
 
-    total_mesas = mesas.count()
+    total_mesas = len(mesas)
 
-    mesas_libres = mesas.filter(estado='HABILITADA').count()
+    mesas_libres = sum(m.estado == 'HABILITADA' for m in mesas)
 
-    mesas_ocupadas = mesas.filter(estado='OCUPADA').count()
+    mesas_ocupadas = sum(m.estado == 'OCUPADA' for m in mesas)
 
 
 
@@ -8150,7 +8141,7 @@ def mesero(request):
 
         fecha_hora__date=hoy
 
-    ).select_related('mesa', 'cajero').prefetch_related('detalles__producto', 'pedidos')
+    ).select_related('mesa', 'cajero').prefetch_related(Prefetch('detalles', queryset=DetalleVenta.objects.select_related('producto')), 'pedidos')
 
 
 
@@ -8207,9 +8198,12 @@ def mesero(request):
 
         venta__caja__jornada__estado='CERRADA'
 
-    ).select_related('venta__mesa')
-
-
+    ).select_related('venta__mesa').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria')))
+    pedidos_listos = list(pedidos_listos)
+    claves_leidas = _claves_avisos_leidos(request.user, pedidos_listos)
+    pedidos_listos = [p for p in pedidos_listos if any(f"{p.id}:{e}" not in claves_leidas for e in _estaciones_listas(p))]
+    for p in pedidos_listos:
+        p.avisos_listos_keys = ",".join(f"{p.id}:{e}" for e in _estaciones_listas(p) if f"{p.id}:{e}" not in claves_leidas)
 
     # Pedidos activos hoy por mesa (incluyendo pedidos pagados en Caja y derivados a mesa del salón)
 
@@ -8233,7 +8227,7 @@ def mesero(request):
 
         venta__caja__jornada__estado='CERRADA'
 
-    ).select_related('venta__mesa', 'venta__cajero').prefetch_related('detalles__producto').order_by('-creado_en')
+    ).select_related('venta__mesa', 'venta__cajero').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto'))).order_by('-creado_en')
 
 
 
@@ -8326,7 +8320,7 @@ def mesero(request):
 
         "pedidos_listos": pedidos_listos,
 
-        "total_pedidos_listos": pedidos_listos.count(),
+        "total_pedidos_listos": len(pedidos_listos),
 
         "hoy_str": hoy.strftime("%d/%m/%Y"),
 
@@ -8438,7 +8432,7 @@ def cocina(request):
 
         venta__caja__jornada__estado='CERRADA'
 
-    ).select_related('venta__mesa', 'venta__cajero').prefetch_related('detalles__producto__categoria', 'tickets').order_by('creado_en')
+    ).select_related('venta__mesa', 'venta__cajero').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria'))).order_by('creado_en')
 
 
 
@@ -8687,7 +8681,7 @@ def barra(request):
 
         venta__caja__jornada__estado='CERRADA'
 
-    ).select_related('venta__mesa', 'venta__cajero').prefetch_related('detalles__producto__categoria', 'tickets').order_by('creado_en')
+    ).select_related('venta__mesa', 'venta__cajero').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria'))).order_by('creado_en')
 
 
 
@@ -10800,7 +10794,7 @@ def registrar_consumo_interno_view(request):
 
     perfil = getattr(request.user, 'perfil', None)
 
-    punto_venta = perfil.punto_venta_actual if (perfil and perfil.punto_venta_actual) else PuntoVenta.objects.filter(activo=True).first()
+    punto_venta = perfil.punto_venta_actual if (perfil and perfil.punto_venta_actual) else None
 
 
 
@@ -10818,17 +10812,11 @@ def registrar_consumo_interno_view(request):
 
 
 
-    if not punto_venta and caja_activa:
-
-        punto_venta = caja_activa.punto_venta
-
-
-
-    if not punto_venta:
-
+    es_admin = request.user.is_superuser or (perfil and perfil.rol == 'ADMINISTRADOR')
+    if not es_admin and (not caja_activa or not punto_venta or caja_activa.punto_venta_id != punto_venta.id):
+        return JsonResponse({'ok': False, 'error': 'Debes tener una caja abierta en tu local y en la jornada actual para registrar consumo interno.'}, status=400)
+    if not punto_venta and es_admin:
         punto_venta = PuntoVenta.objects.filter(activo=True).first()
-
-
 
     try:
 
@@ -10850,9 +10838,9 @@ def registrar_consumo_interno_view(request):
 
         )
 
-    except Exception as e:
+    except (ValidationError, ValueError, TypeError) as e:
 
-        err_msg = getattr(e, 'message', str(e))
+        err_msg = ' '.join(e.messages) if isinstance(e, ValidationError) else 'Datos de consumo interno inválidos.'
 
         if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', ''):
 
@@ -10915,95 +10903,102 @@ def administrador_consumos(request):
     """
 
     if request.method == 'POST':
+        with transaction.atomic():
 
-        accion = request.POST.get('accion')
-
-
-
-        if accion == 'descontar_empleado':
-
-            empleado_id = request.POST.get('empleado_id')
-
-            emp = get_object_or_404(User, id=empleado_id)
-
-            consumos_pendientes = list(ConsumoInterno.objects.filter(empleado=emp, estado='REGISTRADO').values_list('id', flat=True))
-
-            total_liquidado = ConsumoInterno.objects.filter(id__in=consumos_pendientes).aggregate(total=Sum('total'))['total'] or 0
-
-
-
-            liquidar_consumos_por_planilla(consumos_pendientes, supervisor=request.user)
-
-            nombre_emp = emp.get_full_name() or emp.username
-
-            messages.success(request, f"Se liquidaron exitosamente {len(consumos_pendientes)} consumos por un total de ${int(total_liquidado):,} CLP para {nombre_emp}.")
-
-
-
-        elif accion == 'descontar_individual':
-
-            consumo_id = request.POST.get('consumo_id')
-
-            consumo = get_object_or_404(ConsumoInterno, id=consumo_id)
-
-            if consumo.estado == 'REGISTRADO':
-
-                liquidar_consumos_por_planilla([consumo.id], supervisor=request.user)
-
-                messages.success(request, f"Consumo #{consumo.id:04d} liquidado y marcado como descontado por planilla.")
-
-            else:
-
-                messages.warning(request, f"El consumo #{consumo.id:04d} ya se encuentra en estado {consumo.get_estado_display()}.")
-
-
-
-        elif accion == 'anular_individual':
-
-            consumo_id = request.POST.get('consumo_id')
-
-            motivo_post = request.POST.get('motivo_anulacion')
-            if motivo_post is not None:
-                motivo_anul = motivo_post.strip()
-                if len(motivo_anul) < 5:
-                    messages.error(request, "Debe ingresar un motivo detallado de anulación (mínimo 5 caracteres) para auditoría.")
-                    return redirect('administrador_consumos')
-            else:
-                motivo_anul = "Anulación administrativa autorizada por supervisión" 
-
-            consumo = get_object_or_404(ConsumoInterno, id=consumo_id)
-
-            if consumo.estado == 'DESCONTADO':
-
-                messages.error(request, f"Acción denegada: El consumo #{consumo.id:04d} ya fue liquidado y descontado por planilla.")
-
+            accion = request.POST.get('accion')
+            campo_id = 'empleado_id' if accion == 'descontar_empleado' else 'consumo_id'
+            valor_id = request.POST.get(campo_id, '')
+            if accion not in ('descontar_empleado', 'descontar_individual', 'anular_individual') or not valor_id.isdigit():
+                messages.error(request, 'La acción o el identificador del consumo no son válidos.')
                 return redirect('administrador_consumos')
 
-            consumo.estado = 'ANULADO'
 
-            consumo.observaciones = f"{(consumo.observaciones or '')} [Anulado por {request.user.username}: {motivo_anul}]".strip()
 
-            consumo.save(update_fields=['estado', 'observaciones'])
+            if accion == 'descontar_empleado':
 
-            AlertaTraslado.objects.create(
+                empleado_id = request.POST.get('empleado_id')
 
-                empleado=consumo.empleado,
+                emp = get_object_or_404(User.objects.select_for_update(), id=empleado_id)
 
-                punto_venta_origen=consumo.punto_venta,
+                consumos_pendientes = list(ConsumoInterno.objects.select_for_update().filter(empleado=emp, estado='REGISTRADO').values_list('id', flat=True))
 
-                punto_venta_destino=consumo.punto_venta,
-
-                autorizado_por=request.user,
-
-                motivo=f"[ANULACIÓN CONSUMO INTERNO #{consumo.id}] Empleado: {consumo.empleado.username}, Total: ${consumo.total}. Motivo: {motivo_anul}"[:255]
-
-            )
-
-            messages.warning(request, f"El consumo #{consumo.id:04d} ha sido anulado y registrado en auditoría inmutable.")
+                total_liquidado = ConsumoInterno.objects.filter(id__in=consumos_pendientes).aggregate(total=Sum('total'))['total'] or 0
 
 
 
-        return redirect('administrador_consumos')
+                liquidar_consumos_por_planilla(consumos_pendientes, supervisor=request.user)
+
+                nombre_emp = emp.get_full_name() or emp.username
+
+                messages.success(request, f"Se liquidaron exitosamente {len(consumos_pendientes)} consumos por un total de ${int(total_liquidado):,} CLP para {nombre_emp}.")
+
+
+
+            elif accion == 'descontar_individual':
+
+                consumo_id = request.POST.get('consumo_id')
+
+                consumo = get_object_or_404(ConsumoInterno.objects.select_for_update(), id=consumo_id)
+
+                if consumo.estado == 'REGISTRADO':
+
+                    liquidar_consumos_por_planilla([consumo.id], supervisor=request.user)
+
+                    messages.success(request, f"Consumo #{consumo.id:04d} liquidado y marcado como descontado por planilla.")
+
+                else:
+
+                    messages.warning(request, f"El consumo #{consumo.id:04d} ya se encuentra en estado {consumo.get_estado_display()}.")
+
+
+
+            elif accion == 'anular_individual':
+
+                consumo_id = request.POST.get('consumo_id')
+
+                motivo_post = request.POST.get('motivo_anulacion')
+                if motivo_post is not None:
+                    motivo_anul = motivo_post.strip()
+                    if len(motivo_anul) < 5:
+                        messages.error(request, "Debe ingresar un motivo detallado de anulación (mínimo 5 caracteres) para auditoría.")
+                        return redirect('administrador_consumos')
+                else:
+                    motivo_anul = "Anulación administrativa autorizada por supervisión"
+
+                consumo = get_object_or_404(ConsumoInterno.objects.select_for_update(), id=consumo_id)
+
+                if consumo.estado != 'REGISTRADO':
+
+                    messages.warning(request, f"Acción denegada: El consumo #{consumo.id:04d} ya está {consumo.get_estado_display().lower()}.")
+
+                    return redirect('administrador_consumos')
+
+                consumo.estado = 'ANULADO'
+
+                consumo.observaciones = f"{(consumo.observaciones or '')} [Anulado por {request.user.username}: {motivo_anul}]".strip()
+
+                consumo.save(update_fields=['estado', 'observaciones'])
+
+                AlertaTraslado.objects.create(
+
+                    empleado=consumo.empleado,
+
+                    punto_venta_origen=consumo.punto_venta,
+
+                    punto_venta_destino=consumo.punto_venta,
+
+                    autorizado_por=request.user,
+
+                    motivo=f"[ANULACIÓN CONSUMO INTERNO #{consumo.id}] Empleado: {consumo.empleado.username}, Total: ${consumo.total}. Motivo: {motivo_anul}"[:255]
+
+                )
+
+                messages.warning(request, f"El consumo #{consumo.id:04d} ha sido anulado y registrado en auditoría inmutable.")
+
+
+
+            return redirect('administrador_consumos')
+
 
 
 
@@ -11045,13 +11040,15 @@ def administrador_consumos(request):
 
     colaboradores_perfiles = PerfilEmpleado.objects.filter(usuario__is_active=True).select_related('usuario', 'punto_venta_actual').order_by('usuario__first_name', 'usuario__username')
 
+    deudas = dict(ConsumoInterno.objects.filter(estado='REGISTRADO').values('empleado_id').annotate(deuda=Sum('total')).values_list('empleado_id', 'deuda'))
+
     resumen_colaboradores = []
 
     colaboradores_alto_riesgo = 0
 
     for p in colaboradores_perfiles:
 
-        deuda = p.total_fiado_pendiente()
+        deuda = deudas.get(p.usuario_id, Decimal('0.00'))
 
         if deuda >= Decimal('60000'):
 
@@ -11127,218 +11124,84 @@ def administrador_consumos(request):
 
 
 
+@never_cache
 @requiere_rol(['COCINERO', 'BARRA', 'ADMINISTRADOR', 'MESERO', 'CAJERO'])
 def api_sincronizacion_estado(request):
-    """
-    Endpoint delta de alta eficiencia (~150-350 bytes JSON).
-    Permite a KDS (Cocina/Barra), Mesero, Cajero y Administrador verificar cambios reales
-    mediante firma MD5 antes de descargar HTML, además de notificar instantáneamente pedidos LISTOS.
-    """
-    hoy = timezone.localdate()
-    local_id = request.GET.get('local_id')
-    zona = request.GET.get('zona', 'TODAS').upper()
-
-    if zona == 'ADMIN' and not local_id:
-        perfil = getattr(request.user, 'perfil', None)
-        if not (request.user.is_superuser or (perfil and perfil.rol == 'ADMINISTRADOR')):
-            return JsonResponse({'ok': False, 'error': 'Acceso denegado (RLS): exclusivo de administración.'}, status=403)
-
-        ult_venta = Venta.objects.order_by('-id').values_list('id', 'estado', 'total').first()
-        venta_sig = f"{ult_venta[0]}:{ult_venta[1]}:{int(ult_venta[2] or 0)}" if ult_venta else "0"
-        ventas_hoy_cnt = Venta.objects.filter(fecha_hora__date=hoy).exclude(estado__in=['ANULADA', 'CANCELADA']).count()
-        ult_ped = Pedido.objects.order_by('-actualizado_en', '-id').values_list(
-            'id', 'estado', 'estado_cocina', 'estado_barra', 'actualizado_en'
-        ).first()
-        ts_ped = int(ult_ped[4].timestamp()) if ult_ped and ult_ped[4] else 0
-        ped_sig = f"{ult_ped[0]}:{ult_ped[1]}:{ult_ped[2]}:{ult_ped[3]}:{ts_ped}" if ult_ped else "0"
-        alertas_no_leidas = AlertaTraslado.objects.filter(leida=False).count()
-        cajas_abiertas_cnt = Caja.objects.filter(estado='ABIERTA').count()
-
-        import hashlib
-        sig_str = f"ADMIN:{ventas_hoy_cnt}:{venta_sig}:{ped_sig}:{alertas_no_leidas}:{cajas_abiertas_cnt}"
-        version_hash = hashlib.md5(sig_str.encode('utf-8')).hexdigest()[:12]
-
-        resp = JsonResponse({
-            'ok': True,
-            'version': version_hash,
-            'alertas_no_leidas': alertas_no_leidas,
-            'cajas_abiertas': cajas_abiertas_cnt,
-            'ventas_hoy': ventas_hoy_cnt,
-            'ts': ts_ped,
-        })
-        resp['Cache-Control'] = 'no-store'
-        return resp
-
-    local_actual = None
-    if local_id:
-        try:
-            local_actual = PuntoVenta.objects.filter(id=int(local_id), activo=True).first()
-        except (ValueError, TypeError):
-            local_actual = None
-        if local_actual and not validar_acceso_rls_local(request, local_actual):
-            return JsonResponse({'ok': False, 'error': 'Acceso denegado (RLS): no puedes consultar estados de otro local.'}, status=403)
-
-    if not local_actual:
-        perfil = getattr(request.user, 'perfil', None)
-        if perfil and perfil.punto_venta_actual:
-            local_actual = perfil.punto_venta_actual
-        elif request.user.is_superuser or (perfil and perfil.rol == 'ADMINISTRADOR'):
-            local_actual = PuntoVenta.objects.filter(activo=True).first()
-        else:
-            return JsonResponse({'ok': False, 'error': 'Acceso denegado (RLS): trabajador sin punto de venta asignado.'}, status=403)
-
-    ahora_dt = timezone.localtime()
-    hace_4_horas = ahora_dt - datetime.timedelta(hours=4)
-
-    pedidos_activos = list(
-        Pedido.objects.filter(
-            venta__punto_venta=local_actual,
-            creado_en__date=hoy,
-            creado_en__gte=hace_4_horas,
-            estado__in=['PENDIENTE', 'EN_PREPARACION', 'LISTO'],
-        )
-        .exclude(venta__estado__in=['ANULADA', 'CANCELADA'])
-        .exclude(venta__caja__jornada__estado='CERRADA')
-        .select_related('venta__mesa')
-        .prefetch_related('detalles__producto__categoria')
-    )
-
-    tot_pendientes = 0
-    tot_preparacion = 0
-    tot_listos = 0
-    activos_ids = []
-    listos_detalle = []
-
-    if zona in ('COCINA', 'BARRA'):
-        campo_zona = 'estado_cocina' if zona == 'COCINA' else 'estado_barra'
-        for p in pedidos_activos:
-            est_zona = getattr(p, campo_zona)
-            if zona in p.get_estaciones_activas() and est_zona in ('PENDIENTE', 'EN_PREPARACION', 'LISTO'):
-                activos_ids.append(p.id)
-                if est_zona == 'PENDIENTE':
-                    tot_pendientes += 1
-                elif est_zona == 'EN_PREPARACION':
-                    tot_preparacion += 1
-                elif est_zona == 'LISTO':
-                    tot_listos += 1
-    else:
-        for p in pedidos_activos:
-            activos_ids.append(p.id)
-            if p.estado == 'PENDIENTE':
-                tot_pendientes += 1
-            elif p.estado == 'EN_PREPARACION':
-                tot_preparacion += 1
-            if p.estado == 'LISTO' or p.estado_cocina == 'LISTO' or p.estado_barra == 'LISTO':
-                tot_listos += 1
-
-            estaciones = p.get_estaciones_activas()
-            mesa_lbl = p.venta.mesa.identificador if (p.venta and p.venta.mesa) else 'Mostrador'
-            es_mesa = bool(p.venta and p.venta.mesa_id)
-            codigo_com = f"COM-{p.id:04d}"
-            agregado_est = False
-            if 'COCINA' in estaciones and p.estado_cocina == 'LISTO':
-                listos_detalle.append({
-                    'key': f"{p.id}:COCINA",
-                    'pedido_id': p.id,
-                    'codigo': codigo_com,
-                    'estacion': 'Cocina',
-                    'mesa': mesa_lbl,
-                    'es_mesa': es_mesa,
-                })
-                agregado_est = True
-            if 'BARRA' in estaciones and p.estado_barra == 'LISTO':
-                listos_detalle.append({
-                    'key': f"{p.id}:BARRA",
-                    'pedido_id': p.id,
-                    'codigo': codigo_com,
-                    'estacion': 'Barra',
-                    'mesa': mesa_lbl,
-                    'es_mesa': es_mesa,
-                })
-                agregado_est = True
-            if p.estado == 'LISTO' and not agregado_est:
-                listos_detalle.append({
-                    'key': f"{p.id}:GENERAL",
-                    'pedido_id': p.id,
-                    'codigo': codigo_com,
-                    'estacion': 'Cocina/Barra',
-                    'mesa': mesa_lbl,
-                    'es_mesa': es_mesa,
-                })
-
-    tot_cola = tot_pendientes + tot_preparacion + tot_listos
-
-    # Firma reactiva de mesas: refleja cualquier cambio (HABILITADA, OCUPADA, RESERVADA, INACTIVA)
-    mesas_loc = list(Mesa.objects.filter(punto_venta=local_actual).order_by('id').values_list('id', 'estado'))
-    mesas_ocupadas = sum(1 for _, est in mesas_loc if est == 'OCUPADA')
-    mesas_sig = "-".join(f"{mid}:{est}" for mid, est in mesas_loc)
-
-    # Firma reactiva de cuentas abiertas de salón (1 consulta agregada)
-    ventas_agg = Venta.objects.filter(punto_venta=local_actual, estado='ABIERTA').aggregate(
-        cnt=Count('id'),
-        total=models.Sum('total'),
-    )
-    ventas_abiertas_count = int(ventas_agg['cnt'] or 0)
-    ventas_abiertas_sum = int(ventas_agg['total'] or 0)
-
-    # Última venta y último pedido (solo columnas escalares indexadas)
-    ult_venta = (
-        Venta.objects.filter(punto_venta=local_actual, fecha_hora__date=hoy)
-        .order_by('-id')
-        .values_list('id', 'estado', 'total')
-        .first()
-    )
-    venta_sig = f"{ult_venta[0]}:{ult_venta[1]}:{int(ult_venta[2] or 0)}" if ult_venta else "0"
-
-    ult_ped_general = (
-        Pedido.objects.filter(venta__punto_venta=local_actual, creado_en__date=hoy)
-        .order_by('-actualizado_en', '-id')
-        .values_list('id', 'estado', 'estado_cocina', 'estado_barra', 'actualizado_en')
-        .first()
-    )
-    ts_ped = int(ult_ped_general[4].timestamp()) if ult_ped_general and ult_ped_general[4] else 0
-    ped_estado_sig = (
-        f"{ult_ped_general[0]}:{ult_ped_general[1]}:{ult_ped_general[2]}:{ult_ped_general[3]}:{ts_ped}"
-        if ult_ped_general else "0"
-    )
-
-    stock_count = Producto.objects.filter(activo=True).count()
-
-    jornada_sync_id = Jornada.objects.filter(estado='ABIERTA', fecha=hoy).values_list('id', flat=True).first()
-    cajas_abiertas_sig = (
-        "-".join(
-            str(cid) for cid in Caja.objects.filter(
-                punto_venta=local_actual, jornada_id=jornada_sync_id, estado='ABIERTA'
-            ).order_by('id').values_list('id', flat=True)
-        )
-        if jornada_sync_id else "sin_jornada"
-    )
-    listos_keys_sig = ",".join(item['key'] for item in listos_detalle)
-    activos_sig = ",".join(str(pid) for pid in activos_ids)
-
+    """Delta consistente entre workers, con lecturas escalares de BD y sin caché HTTP."""
     import hashlib
-    sig_str = (
-        f"{local_actual.id if local_actual else 0}:{tot_cola}:{tot_pendientes}:{tot_preparacion}:{tot_listos}:"
-        f"{mesas_sig}:{ventas_abiertas_count}:{ventas_abiertas_sum}:{venta_sig}:{ped_estado_sig}:"
-        f"{stock_count}:{jornada_sync_id or 0}:{cajas_abiertas_sig}:{listos_keys_sig}:{activos_sig}"
-    )
-    version_hash = hashlib.md5(sig_str.encode('utf-8')).hexdigest()[:12]
-
-    resp = JsonResponse({
-        'ok': True,
-        'version': version_hash,
-        'cola_total': tot_cola,
-        'pendientes': tot_pendientes,
-        'preparacion': tot_preparacion,
-        'listos': tot_listos,
-        'mesas_ocupadas': mesas_ocupadas,
-        'pedidos_listos': tot_listos,
-        'activos_ids': activos_ids,
-        'listos_detalle': listos_detalle,
-        'ts': ts_ped,
-    })
-    resp['Cache-Control'] = 'no-store'
-    return resp
+    hoy = timezone.localdate()
+    zona = request.GET.get('zona', 'TODAS').upper()
+    local_id = request.GET.get('local_id')
+    perfil = getattr(request.user, 'perfil', None)
+    es_admin = request.user.is_superuser or (perfil and perfil.rol == 'ADMINISTRADOR')
+    if zona == 'ADMIN':
+        if not es_admin:
+            return JsonResponse({'ok': False, 'error': 'Acceso denegado (RLS): exclusivo de administración.'}, status=403)
+        alertas = AlertaTraslado.objects.filter(leida=False).aggregate(cantidad=Count('id'), ultimo=models.Max('id'))
+        resumen = {}
+        firma = _firma_estado_bd(hoy, resumen=resumen)
+        version = hashlib.sha256(f"{firma}:{alertas}".encode()).hexdigest()[:16]
+        response = JsonResponse({'ok': True, 'version': version, 'alertas_no_leidas': alertas['cantidad'], **resumen})
+    else:
+        local = None
+        if local_id:
+            if not local_id.isdigit():
+                return JsonResponse({'ok': False, 'error': 'Local inválido.'}, status=400)
+            local = PuntoVenta.objects.filter(pk=int(local_id), activo=True).first()
+            if not local:
+                return JsonResponse({'ok': False, 'error': 'Local no disponible.'}, status=404)
+            if not validar_acceso_rls_local(request, local):
+                return JsonResponse({'ok': False, 'error': 'Acceso denegado (RLS): no puedes consultar estados de otro local.'}, status=403)
+        elif perfil and perfil.punto_venta_actual_id:
+            local = perfil.punto_venta_actual
+        elif es_admin:
+            local = PuntoVenta.objects.filter(activo=True).first()
+        if not local:
+            return JsonResponse({'ok': False, 'error': 'Acceso denegado (RLS): trabajador sin punto de venta asignado.'}, status=403)
+        inicio = timezone.make_aware(datetime.datetime.combine(hoy, datetime.time.min))
+        fin = inicio + datetime.timedelta(days=1)
+        pedidos = list(Pedido.objects.filter(
+            venta__punto_venta=local, creado_en__gte=max(inicio, timezone.now() - datetime.timedelta(hours=4)),
+            creado_en__lt=fin, estado__in=['PENDIENTE', 'EN_PREPARACION', 'LISTO'],
+        ).exclude(venta__estado__in=['ANULADA', 'CANCELADA']).exclude(venta__caja__jornada__estado='CERRADA')
+          .select_related('venta__mesa').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria').only(
+              'id', 'pedido_id', 'producto_id', 'producto__nombre', 'producto__destino_operativo', 'producto__categoria_id', 'producto__categoria__nombre', 'producto__categoria__destino_defecto'
+          ))).order_by('id'))
+        leidas = _claves_avisos_leidos(request.user, pedidos)
+        pendientes = preparacion = listos = 0
+        activos = []
+        detalle = []
+        for pedido in pedidos:
+            estaciones = pedido.get_estaciones_activas()
+            if zona in ('COCINA', 'BARRA'):
+                estado = getattr(pedido, 'estado_' + zona.lower())
+                if zona not in estaciones or estado not in ('PENDIENTE', 'EN_PREPARACION', 'LISTO'):
+                    continue
+            else:
+                estado = pedido.estado
+            activos.append(pedido.id)
+            pendientes += estado == 'PENDIENTE'
+            preparacion += estado == 'EN_PREPARACION'
+            if zona in ('COCINA', 'BARRA'):
+                listos += estado == 'LISTO'
+                continue
+            listos += pedido.estado == 'LISTO' or pedido.estado_cocina == 'LISTO' or pedido.estado_barra == 'LISTO'
+            for estacion in _estaciones_listas(pedido):
+                key = f"{pedido.id}:{estacion}"
+                if key not in leidas:
+                    detalle.append({'key': key, 'pedido_id': pedido.id, 'codigo': f"COM-{pedido.id:04d}",
+                                    'estacion': {'COCINA': 'Cocina', 'BARRA': 'Barra', 'GENERAL': 'Cocina/Barra'}[estacion],
+                                    'mesa': pedido.venta.mesa.identificador if pedido.venta.mesa_id else 'Mostrador', 'es_mesa': bool(pedido.venta.mesa_id)})
+        resumen = {}
+        firma = _firma_estado_bd(hoy, local.id, resumen=resumen)
+        version = hashlib.sha256(json.dumps([firma, zona, activos, [i['key'] for i in detalle]], separators=(',', ':')).encode()).hexdigest()[:16]
+        response = JsonResponse({'ok': True, 'version': version, 'cola_total': pendientes + preparacion + listos,
+                                 'pendientes': pendientes, 'preparacion': preparacion, 'listos': listos,
+                                 'pedidos_listos': listos, 'activos_ids': activos, 'listos_detalle': detalle,
+                                 'notificaciones_no_leidas': len({i['pedido_id'] for i in detalle}), **resumen})
+    response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response['Pragma'] = 'no-cache'
+    return response
 
 
 
@@ -11465,3 +11328,75 @@ def api_toggle_stock_producto(request):
 
     })
 
+
+
+@never_cache
+@requiere_rol(['CAJERO', 'MESERO', 'ADMINISTRADOR'])
+def api_marcar_pedido_leido(request):
+    if request.method != 'POST':
+        response = JsonResponse({'ok': False, 'error': 'Se requiere POST.'}, status=405)
+        response['Allow'] = 'POST'
+        return response
+    pedido_id = request.POST.get('pedido_id', '')
+    estacion = request.POST.get('estacion', 'TODAS').upper()
+    if not pedido_id.isdigit() or estacion not in ('TODAS', 'COCINA', 'BARRA', 'GENERAL'):
+        return JsonResponse({'ok': False, 'error': 'Pedido o estación inválidos.'}, status=400)
+    pedido = get_object_or_404(Pedido.objects.select_related('venta__punto_venta').prefetch_related('detalles__producto__categoria'), pk=int(pedido_id))
+    if not validar_acceso_rls_local(request, pedido.venta.punto_venta):
+        return JsonResponse({'ok': False, 'error': 'No puedes leer avisos de otro local.'}, status=403)
+    if pedido.estado in ('ENTREGADO', 'CANCELADO'):
+        return JsonResponse({'ok': True})
+    listas = _estaciones_listas(pedido)
+    if estacion != 'TODAS':
+        listas = [e for e in listas if e == estacion]
+    if not listas:
+        return JsonResponse({'ok': False, 'error': 'El pedido todavía no está listo en esa estación.'}, status=409)
+    with transaction.atomic():
+        for e in listas:
+            LecturaPedidoListo.objects.get_or_create(usuario=request.user, pedido=pedido, estacion=e)
+    return JsonResponse({'ok': True, 'claves_leidas': [f"{pedido.id}:{e}" for e in listas]})
+
+
+
+
+def _firma_estado_bd(hoy, local_id=None, resumen=None):
+    """Proyecciones escalares directas a BD, compartidas por todos los workers WSGI."""
+    import hashlib
+    inicio = timezone.make_aware(datetime.datetime.combine(hoy, datetime.time.min))
+    fin = inicio + datetime.timedelta(days=1)
+    ventas = Venta.objects.filter(fecha_hora__gte=inicio, fecha_hora__lt=fin)
+    pedidos = Pedido.objects.filter(creado_en__gte=inicio, creado_en__lt=fin)
+    mesas = Mesa.objects.all()
+    cajas = Caja.objects.filter(jornada__fecha=hoy)
+    productos = Producto.objects.all()
+    menus = Menu.objects.all()
+    if local_id is not None:
+        ventas = ventas.filter(punto_venta_id=local_id)
+        pedidos = pedidos.filter(venta__punto_venta_id=local_id)
+        mesas = mesas.filter(punto_venta_id=local_id)
+        cajas = cajas.filter(punto_venta_id=local_id)
+        productos = productos.filter(Q(puntos_venta__id=local_id) | Q(menus__punto_venta_id=local_id)).distinct()
+        menus = menus.filter(punto_venta_id=local_id)
+    firma = hashlib.sha256()
+    proyecciones = [
+        ventas.order_by('id').values_list('id', 'estado', 'mesa_id', 'total', 'monto_abonado_parcial', 'metodo_pago'),
+        pedidos.order_by('id').values_list('id', 'estado', 'estado_cocina', 'estado_barra', 'actualizado_en', 'observaciones'),
+        mesas.order_by('id').values_list('id', 'estado', 'identificador'),
+        cajas.order_by('id').values_list('id', 'estado', 'estado_cuadre', 'monto_apertura', 'fecha_hora_cierre'),
+        productos.order_by('id').values_list('id', 'nombre', 'activo', 'precio_base', 'en_oferta', 'tipo_oferta', 'precio_oferta', 'descuento_pct', 'limite_oferta_por_ticket', 'cantidad_minima_oferta', 'destino_operativo', 'categoria__nombre', 'categoria__destino_defecto'),
+        menus.order_by('id', 'productos__id').values_list('id', 'activo', 'productos__id'),
+    ]
+    proyecciones.append(Jornada.objects.filter(fecha=hoy).order_by('id').values_list('id', 'estado'))
+    for indice, proyeccion in enumerate(proyecciones):
+        filas = list(proyeccion)
+        if resumen is not None:
+            if indice == 0:
+                resumen['ventas_hoy'] = sum(fila[1] not in ('ANULADA', 'CANCELADA') for fila in filas)
+            elif indice == 1:
+                resumen['ts'] = max((int(fila[4].timestamp()) for fila in filas if fila[4]), default=0)
+            elif indice == 2:
+                resumen['mesas_ocupadas'] = sum(fila[1] == 'OCUPADA' for fila in filas)
+            elif indice == 3:
+                resumen['cajas_abiertas'] = sum(fila[1] == 'ABIERTA' for fila in filas)
+        firma.update(json.dumps(filas, default=str, separators=(',', ':')).encode('utf-8'))
+    return firma.hexdigest()[:16]

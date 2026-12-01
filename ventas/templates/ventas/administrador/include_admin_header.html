@@ -212,8 +212,9 @@
                 </div>
                 <span class="admin-badge d-none d-md-inline-block">ADMINISTRADOR</span>
 
+                <form id="formCsrfAlertas" action="{% if request.resolver_match.url_name == 'administrador_local' %}{{ request.path }}{% else %}{% url 'administrador' %}{% endif %}" class="d-none">{% csrf_token %}</form>
                 <!-- Campana de Alertas de Traslado y Seguridad -->
-                <div class="dropdown">
+                <div class="dropdown" id="contenedorAlertasAdmin" data-alertas-url="{% url 'administrador' %}">
                     <button class="btn btn-light btn-sm position-relative rounded-circle shadow-sm p-0 d-flex align-items-center justify-content-center btn-alerta-campana" type="button" id="dropdownAlertasHeader" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Centro de alertas de seguridad y traslado" title="Centro de Alertas de Seguridad y Traslado">
                         <i class="bi bi-bell-fill text-warning-emphasis fs-6" aria-hidden="true"></i>
                         {% if total_alertas_no_leidas > 0 %}
@@ -485,5 +486,6 @@
 </div>
 
 <!-- Script externo de control de cabecera y navegación fluida -->
+    <script src="{% static 'js/global/safari_sync.js' %}?v=20261201-r4"></script>
 <script src="{% static 'js/administrador/admin_header.js' %}?v=3.5"></script>
 {% include 'ventas/acceso/include_cookie_banner.html' %}

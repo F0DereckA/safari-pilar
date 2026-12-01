@@ -434,3 +434,15 @@ body.kds-modo-condensado .btn-modo-condensado,
         animation: none !important;
     }
 }
+
+
+@media (max-width: 768px) {
+    .kds-grid-container { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+    :is(.kds-card, .kds-card-body, .kds-item-nombre) { min-width: 0; overflow-wrap: anywhere; }
+    :is(.kds-card-header, .kds-card-footer, .kds-header .d-flex) { flex-wrap: wrap; gap: .4rem; }
+    .kds-item-row .d-flex > * { min-width: 0; }
+}
+@media (max-width: 576px) {
+    .kds-grid-container { grid-template-columns: minmax(0, 1fr); }
+    :is(.badge-modalidad, .badge-comanda-id, .kds-btn-action) { white-space: normal; max-width: 100%; }
+}

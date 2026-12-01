@@ -15,8 +15,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
     
     <!-- Estilos Externos Modulares -->
-    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=4.0">
-    <link rel="stylesheet" href="{% static 'css/mesero/mesero.css' %}?v=4.1">
+    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
+    <link rel="stylesheet" href="{% static 'css/mesero/mesero.css' %}?v=20261201">
 </head>
 <body class="d-flex flex-column min-vh-100">
 
@@ -87,7 +87,7 @@
                             <i class="bi bi-bell-fill {% if total_pedidos_listos > 0 %}text-lcd-amber{% endif %} me-1" aria-hidden="true"></i>
                             Cocina
                             {% if total_pedidos_listos > 0 %}
-                            <span class="badge bg-danger rounded-pill ms-1">{{ total_pedidos_listos }} Listo{{ total_pedidos_listos|pluralize }}</span>
+                            <span class="badge bg-danger rounded-pill ms-1" data-ready-count>{{ total_pedidos_listos }} Listo{{ total_pedidos_listos|pluralize }}</span>
                             {% endif %}
                         </button>
                         <div class="dropdown-menu dropdown-menu-end shadow-lg border-0 rounded-4 p-3 mt-2" aria-labelledby="dropdownPedidosListos" style="min-width: 320px; max-width: 380px; z-index: 1050;">
@@ -95,18 +95,19 @@
                                 <span class="h6 fw-bold mb-0 text-dark d-block">
                                     <i class="bi bi-fire text-danger me-1" aria-hidden="true"></i> Pedidos Listos en Cocina / Barra
                                 </span>
-                                <span class="badge bg-success rounded-pill">{{ total_pedidos_listos }} listos</span>
+                                <span class="badge bg-success rounded-pill" data-ready-count>{{ total_pedidos_listos }} listos</span>
                             </div>
                             {% if pedidos_listos %}
                                 <div class="d-flex flex-column gap-2" style="max-height: 280px; overflow-y: auto;">
                                     {% for pl in pedidos_listos %}
-                                    <div class="p-2 rounded-3 bg-success-subtle border border-success-subtle d-flex justify-content-between align-items-center">
+                                    <div class="pedido-listo-aviso p-2 rounded-3 bg-success-subtle border border-success-subtle d-flex justify-content-between align-items-center gap-2" data-ready-keys="{{ pl.avisos_listos_keys }}">
                                         <div>
                                             <strong class="text-dark d-block">
                                                 <i class="bi bi-geo-alt-fill text-danger me-1"></i>{{ pl.venta.mesa.identificador|default:"Mostrador" }}
                                             </strong>
                                             <small class="text-muted font-monospace">#COM-{{ pl.id|stringformat:"04d" }} • Listo p/ servir</small>
                                         </div>
+                                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill" data-ack-pedido="{{ pl.id }}">Marcar leído</button>
                                         <form method="POST" action="{% url 'cambiar_estado_pedido' %}" class="m-0">
                                             {% csrf_token %}
                                             <input type="hidden" name="pedido_id" value="{{ pl.id }}">
@@ -1064,7 +1065,8 @@
     <!-- SweetAlert2 y Safari Alerts para Notificaciones Ágiles en Hora Pico -->
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="{% static 'js/global/safari_alerts.js' %}?v=4.0"></script>
-    <script src="{% static 'js/global/safari_audio_alerts.js' %}?v=4.0"></script>
+    <script src="{% static 'js/global/safari_sync.js' %}?v=20261201-r4"></script>
+    <script src="{% static 'js/global/safari_audio_alerts.js' %}?v=20261201-r2"></script>
 
     <script id="cuentasAbiertasData" type="application/json">{{ cuentas_abiertas_json|safe }}</script>
     <script id="pedidosMesaActivosData" type="application/json">{{ pedidos_mesa_activos_json|safe }}</script>
@@ -1079,7 +1081,7 @@
         "mensajes": [{% for message in messages %}{"icon": "{% if message.tags == 'error' %}error{% elif message.tags == 'warning' %}warning{% else %}success{% endif %}", "title": "{{ message|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}]
     }
     </script>
-    <script src="{% static 'js/mesero/mesero.js' %}?v=4.2"></script>
+    <script src="{% static 'js/mesero/mesero.js' %}?v=20261201-r2"></script>
     <!-- Script de Protección contra Doble Envío -->
     <script src="{% static 'js/global/anti_doble_envio.js' %}"></script>
     <script src="{% static 'js/global/seguridad_sesion.js' %}"></script>
