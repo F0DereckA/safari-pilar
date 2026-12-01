@@ -98,6 +98,7 @@ async function autoActualizarBarra(forzar = false) {
             if (!deltaResp.ok) throw new Error('Estado temporalmente no disponible');
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
+                window.SafariSync.checkLocalChange?.(delta);
                 if (delta.ok) {
                     const kpiMap = {
                         'barraBadgePendientes': delta.pendientes,
@@ -148,7 +149,7 @@ async function autoActualizarBarra(forzar = false) {
         const textoHtml = await resp.text();
         const parser = new DOMParser();
         const nuevoDoc = parser.parseFromString(textoHtml, 'text/html');
-        if (!nuevoDoc.getElementById('contenedorKdsComandas')) throw new Error('Respuesta de pantalla incompleta');
+        if (!nuevoDoc.getElementById('contenedorBarraComandas')) throw new Error('Respuesta de pantalla incompleta');
         if (revisionLecturas !== window.SafariSync.revision) return;
         window.SafariSync.reconcileReady(nuevoDoc);
 

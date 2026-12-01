@@ -183,3 +183,38 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
             self.client.force_login(usuario)
             response = self.client.get(reverse(ruta))
             self.assertEqual(response.content.decode().count('src="/static/js/global/safari_sync.js'), 1)
+
+    def test_banner_jornada_cerrada_y_alerta_cambio_local_sync(self):
+        self.client.force_login(self.cajero_user)
+        delta = self.client.get(reverse('api_sincronizacion_estado')).json()
+        self.assertTrue(delta['ok'])
+        self.assertEqual(delta['local_id'], self.pv.id)
+        self.assertEqual(delta['perfil_local_id'], self.pv.id)
+        self.assertEqual(delta['local_nombre'], self.pv.nombre)
+
+        self.jornada.estado = 'CERRADA'
+        self.jornada.usuario_cierre = self.admin_user
+        self.jornada.save(update_fields=['estado', 'usuario_cierre'])
+        self.client.force_login(self.admin_user)
+        html = self.client.get(reverse('administrador')).content.decode()
+        self.assertIn(f'Jornada Operativa #{self.jornada.id} Finalizada', html)
+        self.assertNotIn(f'Jornada Operativa #{self.jornada.id} en Curso', html)
+        self.assertNotIn('id="modalCerrarJornada"', html)
+
+    def test_marcar_leida_alerta_en_trabajadores_acepta_todas_sin_error(self):
+        AlertaTraslado.objects.create(
+            empleado=self.cajero_user,
+            punto_venta_origen=self.pv,
+            punto_venta_destino=self.pv,
+            motivo='Prueba alerta',
+            autorizado_por=self.admin_user,
+        )
+        self.client.force_login(self.admin_user)
+        resp = self.client.post(
+            reverse('administrador_trabajadores'),
+            {'accion': 'marcar_leida_alerta', 'alerta_id': 'todas'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()['ok'])
+        self.assertFalse(AlertaTraslado.objects.filter(leida=False).exists())

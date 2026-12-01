@@ -50,7 +50,7 @@
         {% endif %}
 
         <!-- Barra de Control de Jornada Diaria  -->
-        {% if jornada_activa %}
+        {% if jornada_activa and jornada_activa.estado == 'ABIERTA' %}
         <div class="card border-0 rounded-4 shadow-sm mb-4 overflow-hidden" style="border-left: 6px solid #16a34a !important; background-color: #ffffff;">
             <div class="card-body p-3 p-md-4">
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
@@ -81,6 +81,32 @@
                         <button type="button" class="btn btn-outline-danger fw-bold rounded-pill px-4 py-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalCerrarJornada">
                             <i class="bi bi-calendar-x-fill me-1"></i> Finalizar Jornada Diaria (Supervisi&oacute;n)
                         </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% elif jornada_activa %}
+        <div class="card border-0 rounded-4 shadow-sm mb-4 overflow-hidden" style="border-left: 6px solid #475569 !important; background-color: #ffffff;">
+            <div class="card-body p-3 p-md-4">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
+                    <div class="d-flex align-items-center gap-3">
+                        <div class="p-3 rounded-circle bg-light text-secondary shadow-sm">
+                            <i class="bi bi-calendar2-check-fill fs-3"></i>
+                        </div>
+                        <div>
+                            <div class="d-flex align-items-center gap-2">
+                                <h2 class="h5 fw-bold text-dark mb-0">Jornada Operativa #{{ jornada_activa.id }} Finalizada</h2>
+                                <span class="badge bg-secondary text-white rounded-pill px-3 py-1 fw-bold">
+                                    <i class="bi bi-lock-fill me-1"></i> CERRADA
+                                </span>
+                            </div>
+                            <small class="text-muted d-block mt-1">
+                                Fecha: <strong>{{ jornada_activa.fecha|date:"d/m/Y" }}</strong> &bull;
+                                Cierre: <strong>{{ jornada_activa.fecha_hora_cierre|date:"H:i"|default:"--" }} hrs</strong> por <strong>{{ jornada_activa.usuario_cierre.get_full_name|default:jornada_activa.usuario_cierre.username }}</strong> |
+                                Cajas del D&iacute;a: <strong>{{ cajas_jornada|length }}</strong>
+                                <span class="text-success fw-bold">(Jornada consolidada)</span>
+                            </small>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -348,7 +374,7 @@
         </div><!-- fin #contenedorAdminEnVivo -->
 
     <!-- MODAL CIERRE DE JORNADA OPERATIVA  -->
-    {% if jornada_activa %}
+    {% if jornada_activa and jornada_activa.estado == 'ABIERTA' %}
     <div class="modal fade" id="modalCerrarJornada" tabindex="-1" aria-labelledby="modalCerrarJornadaLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">

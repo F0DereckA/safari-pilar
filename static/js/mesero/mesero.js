@@ -1333,6 +1333,7 @@ async function autoSincronizarMesasMesero(forzar = false) {
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
                 if (revisionLecturas !== window.SafariSync.revision) return;
+                if (window.SafariSync.checkLocalChange?.(delta)) return;
                 if (delta.ok) {
                     // Disparar campana y notificación visual INMEDIATAMENTE desde el delta JSON
                     if (Array.isArray(delta.listos_detalle)) {

@@ -681,6 +681,7 @@ async function autoActualizarVendedor(forzar = false) {
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
                 if (revisionLecturas !== window.SafariSync.revision) return;
+                if (window.SafariSync.checkLocalChange?.(delta)) return;
                 if (delta.ok) {
                     // Notificación auditiva/visual INMEDIATA sin esperar recarga de HTML completo
                     if (Array.isArray(delta.listos_detalle)) {

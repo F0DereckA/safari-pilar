@@ -98,6 +98,7 @@ async function autoActualizarCocina(forzar = false) {
             if (!deltaResp.ok) throw new Error('Estado temporalmente no disponible');
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
+                if (window.SafariSync.checkLocalChange?.(delta)) return;
                 if (delta.ok) {
                     const kpiMap = {
                         'kdsBadgePendientes': delta.pendientes,

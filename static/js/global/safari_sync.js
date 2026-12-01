@@ -3,6 +3,37 @@
     const readKeys = new Set();
     const inFlight = new Set();
     let revision = 0;
+    let localReloading = false;
+
+    function checkLocalChange(delta) {
+        if (localReloading || !delta || !delta.ok) return false;
+        const initialLocalId = document.body?.dataset?.safariLocalId || '';
+        const params = new URLSearchParams(global.location?.search || '');
+        if (!initialLocalId || params.get('local_id')) return false;
+        const nuevoLocalId = delta.perfil_local_id || delta.local_id;
+        if (!nuevoLocalId || String(nuevoLocalId) === String(initialLocalId)) return false;
+        localReloading = true;
+        const nuevoNombre = delta.perfil_local_nombre || delta.local_nombre || 'otro local';
+        const msg = `Fuiste reasignado al restaurante: ${nuevoNombre}. Actualizando tu pantalla...`;
+        if (global.Swal) {
+            global.Swal.fire({
+                icon: 'info',
+                title: 'Cambio de Restaurante',
+                text: msg,
+                timer: 2000,
+                showConfirmButton: false,
+                allowOutsideClick: false,
+            });
+        } else if (global.swalToast) {
+            global.swalToast.fire({ icon: 'info', title: msg });
+        } else {
+            global.alert(msg);
+        }
+        setTimeout(() => {
+            global.location.href = global.location.pathname;
+        }, 1600);
+        return true;
+    }
 
     function request(url, options = {}) {
         let signal = options.signal;
@@ -164,5 +195,5 @@
         tick();
     });
 
-    global.SafariSync = { fetch: request, acknowledge, reconcileReady, isRead: key => readKeys.has(String(key)), get revision() { return revision; } };
+    global.SafariSync = { fetch: request, acknowledge, reconcileReady, checkLocalChange, isRead: key => readKeys.has(String(key)), get revision() { return revision; } };
 })(window);

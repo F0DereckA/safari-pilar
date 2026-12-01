@@ -4775,14 +4775,7 @@ def administrador_trabajadores(request):
 
 
         elif accion == 'marcar_leida_alerta':
-
-            alerta_id = request.POST.get('alerta_id')
-
-            if alerta_id:
-
-                AlertaTraslado.objects.filter(id=alerta_id).update(leida=True)
-
-            return redirect('administrador_trabajadores')
+            return _marcar_alertas_leidas(request)
 
 
 
@@ -11169,10 +11162,14 @@ def api_sincronizacion_estado(request):
         resumen = {}
         firma = _firma_estado_bd(hoy, local.id, resumen=resumen)
         version = hashlib.sha256(json.dumps([firma, zona, activos, [i['key'] for i in detalle]], separators=(',', ':')).encode()).hexdigest()[:16]
+        extra_local = {'local_id': local.id, 'local_nombre': local.nombre}
+        if perfil and perfil.punto_venta_actual_id:
+            extra_local['perfil_local_id'] = perfil.punto_venta_actual_id
+            extra_local['perfil_local_nombre'] = perfil.punto_venta_actual.nombre
         response = JsonResponse({'ok': True, 'version': version, 'cola_total': pendientes + preparacion + listos,
                                  'pendientes': pendientes, 'preparacion': preparacion, 'listos': listos,
                                  'pedidos_listos': listos, 'activos_ids': activos, 'listos_detalle': detalle,
-                                 'notificaciones_no_leidas': len({i['pedido_id'] for i in detalle}), **resumen})
+                                 'notificaciones_no_leidas': len({i['pedido_id'] for i in detalle}), **extra_local, **resumen})
     response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
     response['Pragma'] = 'no-cache'
     return response

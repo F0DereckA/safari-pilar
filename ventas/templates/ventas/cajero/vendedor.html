@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
     <link rel="stylesheet" href="{% static 'css/cajero/vendedor.css' %}?v=20261201-r3">
 </head>
-<body class="d-flex flex-column min-vh-100">
+<body class="d-flex flex-column min-vh-100" data-safari-local-id="{{ punto_venta.id|default:'' }}">
 
     <!-- Cenefa tribal superior -->
     <div class="tribal-divider"></div>
