@@ -20,10 +20,10 @@ function programarSyncAdmin(delayMs) {
     adminSyncTimer = setTimeout(autoActualizarAdminLive, delay);
 }
 
-async function autoActualizarAdminLive() {
+async function autoActualizarAdminLive(forzar = false) {
     if (actualizandoAdminLive) return;
     if (document.visibilityState !== 'visible') return;
-    if (document.querySelector('.modal.show')) {
+    if (!forzar && document.querySelector('.modal.show')) {
         programarSyncAdmin();
         return;
     }
@@ -33,7 +33,7 @@ async function autoActualizarAdminLive() {
     try {
         let versionPendiente = null;
         const revisionLecturas = window.SafariSync.revision;
-        let debeRecargarDom = false;
+        let debeRecargarDom = forzar;
         try {
             const deltaResp = await window.SafariSync.fetch('/api/sincronizacion/estado/?zona=ADMIN', {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -43,7 +43,7 @@ async function autoActualizarAdminLive() {
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
                 if (delta.ok) {
-                    if (ultimaVersionDeltaAdmin === delta.version) {
+                    if (!forzar && ultimaVersionDeltaAdmin === delta.version) {
                         return; // Sin cambios reales: evitar get_locales_data() y HTML parse
                     }
                     versionPendiente = delta.version;
@@ -51,7 +51,7 @@ async function autoActualizarAdminLive() {
                 }
             }
         } catch (_err) {
-            debeRecargarDom = true;
+            debeRecargarDom = forzar;
         }
 
         if (!debeRecargarDom) return;
@@ -68,10 +68,18 @@ async function autoActualizarAdminLive() {
         if (revisionLecturas !== window.SafariSync.revision) return;
         window.SafariSync.reconcileReady(doc);
 
-        const nuevoCont = doc.getElementById('contenedorAdminEnVivo');
-        const actualCont = document.getElementById('contenedorAdminEnVivo');
-        if (nuevoCont && actualCont && nuevoCont.innerHTML.trim() !== actualCont.innerHTML.trim()) {
-            actualCont.innerHTML = nuevoCont.innerHTML;
+        ['bannerJornadaControl', 'contenedorAdminEnVivo'].forEach(id => {
+            const nuevoCont = doc.getElementById(id);
+            const actualCont = document.getElementById(id);
+            if (nuevoCont && actualCont && nuevoCont.innerHTML.trim() !== actualCont.innerHTML.trim()) {
+                actualCont.innerHTML = nuevoCont.innerHTML;
+            }
+        });
+
+        const nuevoModalCont = doc.getElementById('contenedorModalCerrarJornada');
+        const actualModalCont = document.getElementById('contenedorModalCerrarJornada');
+        if (nuevoModalCont && actualModalCont && !document.querySelector('.modal.show') && nuevoModalCont.innerHTML.trim() !== actualModalCont.innerHTML.trim()) {
+            actualModalCont.innerHTML = nuevoModalCont.innerHTML;
         }
 
         const nextBell = doc.getElementById('contenedorAlertasAdmin');
@@ -89,6 +97,45 @@ async function autoActualizarAdminLive() {
         programarSyncAdmin();
     }
 }
+
+document.addEventListener('submit', async function (event) {
+    const form = event.target.closest('#modalCerrarJornada form');
+    if (!form) return;
+    event.preventDefault();
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+        const resp = await window.SafariSync.fetch(form.getAttribute('action'), {
+            method: 'POST',
+            body: new FormData(form),
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json',
+            },
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+            throw new Error(data.error || 'No se pudo finalizar la jornada.');
+        }
+        const modalEl = document.getElementById('modalCerrarJornada');
+        if (modalEl && window.bootstrap?.Modal) {
+            window.bootstrap.Modal.getInstance(modalEl)?.hide();
+        }
+        if (window.swalToast) {
+            window.swalToast.fire({ icon: 'success', title: data.mensaje || 'Jornada finalizada correctamente.' });
+        }
+        ultimaVersionDeltaAdmin = null;
+        await autoActualizarAdminLive(true);
+    } catch (err) {
+        if (window.Swal) {
+            window.Swal.fire({ icon: 'error', title: 'No se pudo cerrar', text: err.message || 'Error al finalizar jornada.' });
+        } else {
+            alert(err.message || 'Error al finalizar jornada.');
+        }
+    } finally {
+        if (submitBtn) submitBtn.disabled = false;
+    }
+});
 
 programarSyncAdmin(4000);
 

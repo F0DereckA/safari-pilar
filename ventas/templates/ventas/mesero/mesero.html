@@ -290,7 +290,7 @@
                         </div>
 
                         <!-- Selector Rápido de Comensales -->
-                        <div class="d-flex align-items-center gap-2">
+                        <div class="d-flex align-items-center flex-wrap gap-2">
                             <small class="fw-bold text-muted">Comensales:</small>
                             <button type="button" class="btn-comensal active" data-comensales="1" aria-label="1 comensal">1</button>
                             <button type="button" class="btn-comensal" data-comensales="2" aria-label="2 comensales">2</button>
@@ -373,7 +373,7 @@
                         <div class="col-md-6 item-plato" data-cat="{{ p.categoria }}" data-nombre="{{ p.nombre|lower }}">
                             <div class="product-mesero-card">
                                 <div>
-                                    <div class="d-flex justify-content-between align-items-start mb-2">
+                                    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
                                         {% if p.destino == 'COCINA' %}
                                         <span class="badge-dest-cocina">
                                             <i class="bi bi-fire" aria-hidden="true"></i> {{ p.destino_badge }}

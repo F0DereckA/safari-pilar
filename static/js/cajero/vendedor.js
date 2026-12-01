@@ -700,7 +700,7 @@ async function autoActualizarVendedor(forzar = false) {
                 }
             }
         } catch (e) {
-            debeActualizar = true;
+            debeActualizar = forzar;
         }
 
         if (!debeActualizar) {
@@ -723,19 +723,13 @@ async function autoActualizarVendedor(forzar = false) {
         pedidosCajero = leerPedidosDesdeScript(doc);
         renderizarTickets();
 
-        // Actualizar panel en vivo de mesas del salón
-        const nuevoPanelMesas = doc.getElementById('panelMesasSalonCajero');
-        const actualPanelMesas = document.getElementById('panelMesasSalonCajero');
-        if (nuevoPanelMesas && actualPanelMesas && nuevoPanelMesas.innerHTML.trim() !== actualPanelMesas.innerHTML.trim()) {
-            actualPanelMesas.innerHTML = nuevoPanelMesas.innerHTML;
-        }
-
-        // Actualizar tabla de ventas recientes
-        const nuevasVentas = doc.getElementById('seccionVentasRecientesCajero');
-        const actualesVentas = document.getElementById('seccionVentasRecientesCajero');
-        if (nuevasVentas && actualesVentas && nuevasVentas.innerHTML.trim() !== actualesVentas.innerHTML.trim()) {
-            actualesVentas.innerHTML = nuevasVentas.innerHTML;
-        }
+        ['badgeCajaHeaderVendedor', 'estadoOperativoJornadaBox', 'accionesTicketVendedorBox', 'panelMesasSalonCajero', 'seccionVentasRecientesCajero'].forEach(id => {
+            const nuevoEl = doc.getElementById(id);
+            const actualEl = document.getElementById(id);
+            if (nuevoEl && actualEl && nuevoEl.innerHTML.trim() !== actualEl.innerHTML.trim()) {
+                actualEl.innerHTML = nuevoEl.innerHTML;
+            }
+        });
         if (versionPendiente !== null) ultimaVersionDeltaCajero = versionPendiente;
     } catch (err) {
         // Silencioso ante microcortes de red

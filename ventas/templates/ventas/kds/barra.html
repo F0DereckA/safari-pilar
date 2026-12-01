@@ -169,13 +169,13 @@
                 <!-- Encabezado de la Comanda (Estilo Oficial Imagen 3) -->
                 <div class="barra-card-header {% if p.estado == 'LISTO' %}header-listo{% elif p.estado == 'EN_PREPARACION' %}header-preparacion{% else %}header-pendiente{% endif %}">
                     <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-2">
-                        <div class="d-flex align-items-center gap-2">
+                        <div class="d-flex align-items-center flex-wrap gap-2">
                             <span class="badge-comanda-id">#{{ p.codigo_ticket }}</span>
                             <span class="badge-modalidad {% if p.es_mesa %}modalidad-salon{% else %}modalidad-mostrador{% endif %}">
                                 {% if p.es_mesa %}Salón{% else %}Mostrador{% endif %}
                             </span>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
+                        <div class="d-flex align-items-center flex-wrap gap-2">
                             <span class="badge-tiempo {% if p.minutos_transcurridos < 5 %}badge-tiempo-normal{% elif p.minutos_transcurridos < 15 %}badge-tiempo-medio{% else %}badge-tiempo-urgente{% endif %}">
                                 <i class="bi bi-clock me-1"></i>{{ p.minutos_transcurridos }} min
                             </span>
@@ -201,7 +201,7 @@
                         {% for item in p.items %}
                         <div class="barra-item-row">
                             <div class="d-flex align-items-center justify-content-between gap-2">
-                                <div class="d-flex align-items-center gap-2">
+                                <div class="d-flex align-items-center flex-wrap gap-2">
                                     <span class="barra-qty-badge">{{ item.cantidad }}x</span>
                                     <span class="barra-item-nombre">{{ item.nombre }}</span>
                                 </div>

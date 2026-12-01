@@ -1125,7 +1125,15 @@ dialog.safari-cookie-dialog::backdrop {
 }
 
 
-/* Ajustes de contención: mantienen la identidad visual y permiten texto extenso. */
+/* Ajustes de contención: mantienen la identidad visual y permiten texto extenso en tablet y móvil. */
+@media (max-width: 1024px) {
+    .order-summary-panel .btn-group { flex-wrap: wrap; }
+    .order-summary-panel .btn-group > .btn { flex: 1 1 auto; }
+}
+@media (max-width: 991.98px) {
+    :where(.row > *, .d-flex > *, .d-grid > *, .card, .card-body, .modal-body) { min-width: 0; }
+    :where(.card, .modal-content, .alert, .dropdown-menu) { overflow-wrap: break-word; word-break: break-word; }
+}
 @media (max-width: 768px) {
     :where(.row > *, .d-flex > *, .d-grid > *, .card, .card-body, .modal-body) { min-width: 0; }
     :where(.card, .modal-content, .alert, .dropdown-menu) { overflow-wrap: break-word; word-break: break-word; }

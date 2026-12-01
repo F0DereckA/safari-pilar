@@ -2649,36 +2649,28 @@ def cerrar_jornada(request):
 
 
 
+        es_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+
         if jornada.estado == 'CERRADA':
-
-            messages.warning(request, f"La Jornada #{jornada.id} ya se encuentra cerrada.")
-
+            msg = f"La Jornada #{jornada.id} ya se encuentra cerrada."
+            if es_ajax:
+                return JsonResponse({'ok': False, 'error': msg}, status=409)
+            messages.warning(request, msg)
             return redirect('administrador')
 
-
-
         # Verificar si quedan cajas abiertas asociadas a esta jornada
-
         cajas_abiertas_list = list(jornada.cajas.filter(estado='ABIERTA'))
-
         forzar = request.POST.get('forzar_cierre') == '1'
 
-
-
         if cajas_abiertas_list and not forzar:
-
             nombres = ", ".join([c.nombre for c in cajas_abiertas_list])
-
-            messages.error(
-
-                request,
-
+            msg = (
                 f"No es posible cerrar la jornada porque aún hay {len(cajas_abiertas_list)} caja(s) abierta(s): {nombres}. "
-
                 f"Todas las cajas deben cerrarse y arquearse antes del cierre de jornada."
-
             )
-
+            if es_ajax:
+                return JsonResponse({'ok': False, 'error': msg}, status=400)
+            messages.error(request, msg)
             return redirect('administrador')
 
 
@@ -2739,14 +2731,14 @@ def cerrar_jornada(request):
 
 
 
+        msg_ok = f"Jornada #{jornada.id} ({jornada.fecha.strftime('%d/%m/%Y')}) cerrada oficialmente con éxito por supervisión."
+        if es_ajax:
+            return JsonResponse({'ok': True, 'mensaje': msg_ok, 'jornada_id': jornada.id})
+
         messages.success(
-
             request,
-
-            f"🔒 ¡Jornada #{jornada.id} ({jornada.fecha.strftime('%d/%m/%Y')}) cerrada oficialmente con éxito por supervisión!"
-
+            f"🔒 ¡{msg_ok}!"
         )
-
         return redirect('administrador')
 
 
@@ -8168,9 +8160,14 @@ def mesero(request):
     ).select_related('venta__mesa').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria')))
     pedidos_listos = list(pedidos_listos)
     claves_leidas = _claves_avisos_leidos(request.user, pedidos_listos)
-    pedidos_listos = [p for p in pedidos_listos if any(f"{p.id}:{e}" not in claves_leidas for e in _estaciones_listas(p))]
+    pedidos_listos_filtrados = []
     for p in pedidos_listos:
-        p.avisos_listos_keys = ",".join(f"{p.id}:{e}" for e in _estaciones_listas(p) if f"{p.id}:{e}" not in claves_leidas)
+        estaciones = _estaciones_listas(p)
+        keys_pendientes = [f"{p.id}:{e}" for e in estaciones if f"{p.id}:{e}" not in claves_leidas]
+        if keys_pendientes:
+            p.avisos_listos_keys = ",".join(keys_pendientes)
+            pedidos_listos_filtrados.append(p)
+    pedidos_listos = pedidos_listos_filtrados
 
     # Pedidos activos hoy por mesa (incluyendo pedidos pagados en Caja y derivados a mesa del salón)
 
@@ -8236,9 +8233,8 @@ def mesero(request):
 
 
 
-    # Tarea 6: Sincronizar ofertas activas de la BD con el catálogo del mesero
-
-    prods_ofertas_map = {p.nombre.lower().strip(): p for p in Producto.objects.filter(activo=True, en_oferta=True)}
+    # Tarea 6: Sincronizar ofertas activas de la BD con el catálogo del mesero (reutiliza prods_local en memoria)
+    prods_ofertas_map = {p.nombre.lower().strip(): p for p in prods_local if p.activo and p.en_oferta}
 
     for prod_item in catalogo_productos:
 
@@ -11127,14 +11123,17 @@ def api_sincronizacion_estado(request):
             return JsonResponse({'ok': False, 'error': 'Acceso denegado (RLS): trabajador sin punto de venta asignado.'}, status=403)
         inicio = timezone.make_aware(datetime.datetime.combine(hoy, datetime.time.min))
         fin = inicio + datetime.timedelta(days=1)
-        pedidos = list(Pedido.objects.filter(
+        es_kds = zona in ('COCINA', 'BARRA')
+        qs_pedidos = Pedido.objects.filter(
             venta__punto_venta=local, creado_en__gte=max(inicio, timezone.now() - datetime.timedelta(hours=4)),
             creado_en__lt=fin, estado__in=['PENDIENTE', 'EN_PREPARACION', 'LISTO'],
         ).exclude(venta__estado__in=['ANULADA', 'CANCELADA']).exclude(venta__caja__jornada__estado='CERRADA')
-          .select_related('venta__mesa').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria').only(
+        if not es_kds:
+            qs_pedidos = qs_pedidos.select_related('venta__mesa')
+        pedidos = list(qs_pedidos.prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria').only(
               'id', 'pedido_id', 'producto_id', 'producto__nombre', 'producto__destino_operativo', 'producto__categoria_id', 'producto__categoria__nombre', 'producto__categoria__destino_defecto'
           ))).order_by('id'))
-        leidas = _claves_avisos_leidos(request.user, pedidos)
+        leidas = set() if es_kds else _claves_avisos_leidos(request.user, pedidos)
         pendientes = preparacion = listos = 0
         activos = []
         detalle = []

@@ -46,6 +46,7 @@
                         <small class="text-muted">{{ punto_venta.nombre|default:"Restaurante Central Safari" }}</small>
                     </div>
 
+                    <span id="badgeCajaHeaderVendedor">
                     {% if caja_activa %}
                     <span class="badge bg-success px-3 py-2 fw-bold d-none d-sm-inline-block">
                         <i class="bi bi-cash-coin me-1"></i> {{ caja_activa.nombre }} • Fondo: ${{ caja_activa.monto_apertura|floatformat:0 }}
@@ -59,6 +60,7 @@
                         <i class="bi bi-slash-circle me-1"></i> Jornada Sin Abrir
                     </span>
                     {% endif %}
+                    </span>
 
                     
 
@@ -103,6 +105,7 @@
         {% endif %}
 
         <!-- ESTADO OPERATIVO DE JORNADA  -->
+        <div id="estadoOperativoJornadaBox">
         {% if not jornada_activa %}
         <!-- Caso 1: Sin Jornada Abierta  -->
         <div class="card border-0 rounded-4 shadow-sm mb-4 overflow-hidden" style="border-left: 6px solid #dc2626 !important; background-color: #fff;">
@@ -176,6 +179,7 @@
             </div>
         </div>
         {% endif %}
+        </div>
 
         <!-- Barra Superior de Acciones y Botón de Crear Ticket -->
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4 p-4 rounded-4 shadow-sm" style="background-color: #ffffff; border: 2px solid var(--safari-cafe-medium);">
@@ -190,7 +194,7 @@
                     Controla el avance de pedidos en Cocina, Barra y entrega inmediata para comensales del parque.
                 </p>
             </div>
-            <div class="d-flex align-items-center gap-2 flex-wrap">
+            <div id="accionesTicketVendedorBox" class="d-flex align-items-center gap-2 flex-wrap">
                 <!-- Botón Principal: Crear un Ticket (Condicional a caja activa) -->
                 {% if caja_activa %}
                 <button type="button" class="btn btn-outline-danger fw-bold rounded-pill px-3 py-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalCerrarCaja">
@@ -271,7 +275,7 @@
                     </h2>
                     <small class="text-muted">Asigna clientes a una mesa, envía pedidos o cobra cuentas abiertas sincronizadas con Meseros, Cocina y Barra.</small>
                 </div>
-                <div class="d-flex align-items-center gap-2 flex-wrap">
+                <div id="accionesTicketVendedorBox" class="d-flex align-items-center gap-2 flex-wrap">
                     <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1 fw-bold">
                         <i class="bi bi-check-circle-fill me-1"></i> {{ mesas_libres_count|default:0 }} Libres
                     </span>
@@ -717,7 +721,7 @@
 
                         <div class="row g-3">
                             <!-- Columna 1: Billetes -->
-                            <div class="col-md-6">
+                            <div class="col-lg-6">
                                 <div class="card border rounded-3 p-3 bg-white h-100">
                                     <div class="fw-bold small text-dark border-bottom pb-2 mb-2 d-flex justify-content-between align-items-center">
                                         <span><i class="bi bi-cash me-1 text-primary" aria-hidden="true"></i> Billetes</span>
@@ -762,7 +766,7 @@
                             </div>
 
                             <!-- Columna 2: Monedas -->
-                            <div class="col-md-6">
+                            <div class="col-lg-6">
                                 <div class="card border rounded-3 p-3 bg-white h-100">
                                     <div class="fw-bold small text-dark border-bottom pb-2 mb-2 d-flex justify-content-between align-items-center">
                                         <span><i class="bi bi-coin me-1 text-warning-emphasis" aria-hidden="true"></i> Monedas</span>

@@ -50,6 +50,7 @@
         {% endif %}
 
         <!-- Barra de Control de Jornada Diaria  -->
+        <div id="bannerJornadaControl">
         {% if jornada_activa and jornada_activa.estado == 'ABIERTA' %}
         <div class="card border-0 rounded-4 shadow-sm mb-4 overflow-hidden" style="border-left: 6px solid #16a34a !important; background-color: #ffffff;">
             <div class="card-body p-3 p-md-4">
@@ -133,6 +134,7 @@
             </div>
         </div>
         {% endif %}
+        </div>
 
         <div id="contenedorAdminEnVivo">
         <!-- Indicadores KPI Consolidados de la Jornada -->
@@ -374,6 +376,7 @@
         </div><!-- fin #contenedorAdminEnVivo -->
 
     <!-- MODAL CIERRE DE JORNADA OPERATIVA  -->
+    <div id="contenedorModalCerrarJornada">
     {% if jornada_activa and jornada_activa.estado == 'ABIERTA' %}
     <div class="modal fade" id="modalCerrarJornada" tabindex="-1" aria-labelledby="modalCerrarJornadaLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-lg">
@@ -526,6 +529,7 @@
         </div>
     </div>
     {% endif %}
+    </div>
 
         <!-- Modal para Agregar Nuevo Local Gastronómico -->
         <div class="modal fade" id="modalCrearLocal" tabindex="-1" aria-labelledby="modalCrearLocalLabel" aria-hidden="true">

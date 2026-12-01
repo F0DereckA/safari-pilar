@@ -98,7 +98,7 @@ async function autoActualizarBarra(forzar = false) {
             if (!deltaResp.ok) throw new Error('Estado temporalmente no disponible');
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
-                window.SafariSync.checkLocalChange?.(delta);
+                if (window.SafariSync.checkLocalChange?.(delta)) return;
                 if (delta.ok) {
                     const kpiMap = {
                         'barraBadgePendientes': delta.pendientes,
@@ -133,7 +133,7 @@ async function autoActualizarBarra(forzar = false) {
                 }
             }
         } catch (e) {
-            huboCambios = true;
+            huboCambios = forzar;
         }
 
         if (!huboCambios) {

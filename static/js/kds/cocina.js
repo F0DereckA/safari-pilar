@@ -134,7 +134,7 @@ async function autoActualizarCocina(forzar = false) {
                 }
             }
         } catch (e) {
-            huboCambios = true;
+            huboCambios = forzar;
         }
 
         if (!huboCambios) {

@@ -1348,7 +1348,7 @@ async function autoSincronizarMesasMesero(forzar = false) {
                 }
             }
         } catch (e) {
-            debeActualizar = true;
+            debeActualizar = forzar;
         }
 
         if (!debeActualizar) {
