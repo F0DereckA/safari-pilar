@@ -14,49 +14,38 @@ echo.
 set "SAFARI_PY="
 set "SYS_PY="
 
-if exist "%SAFARI_ROOT%\venv\Scripts\python.exe" (
-    set "SAFARI_PY=%SAFARI_ROOT%\venv\Scripts\python.exe"
-) else if exist "%SAFARI_ROOT%\.venv\Scripts\python.exe" (
-    set "SAFARI_PY=%SAFARI_ROOT%\.venv\Scripts\python.exe"
-)
+if exist "%SAFARI_ROOT%\venv\Scripts\python.exe" set "SAFARI_PY=%SAFARI_ROOT%\venv\Scripts\python.exe"
+if defined SAFARI_PY goto :preparar
 
-if not defined SAFARI_PY (
-    call :detectar_python "py -3.14"
-    if not defined SYS_PY call :detectar_python "py -3.13"
-    if not defined SYS_PY call :detectar_python "py -3.12"
-    if not defined SYS_PY call :detectar_python "py -3.11"
-    if not defined SYS_PY call :detectar_python "py -3.10"
-    if not defined SYS_PY call :detectar_python "py -3"
-    if not defined SYS_PY call :detectar_python "python"
-    if not defined SYS_PY call :detectar_python "python3"
+if exist "%SAFARI_ROOT%\.venv\Scripts\python.exe" set "SAFARI_PY=%SAFARI_ROOT%\.venv\Scripts\python.exe"
+if defined SAFARI_PY goto :preparar
 
+for %%C in ("py -3.14" "py -3.13" "py -3.12" "py -3.11" "py -3.10" "py -3" "python" "python3") do (
     if not defined SYS_PY (
-        echo [ERROR] No se encontro Python 3.10 o superior instalado en este equipo.
-        echo.
-        echo Instala Python 3.14 desde:
-        echo   https://www.python.org/downloads/
-        echo O ejecuta en PowerShell:
-        echo   winget install Python.Python.3.14
-        echo.
-        pause
-        exit /b 1
-    )
-
-    "%SYS_PY%" -c "import importlib.util, sys; mods=('django','cryptography','corsheaders','dotenv','openpyxl','docx','tzdata'); raise SystemExit(0 if all(importlib.util.find_spec(m) for m in mods) else 1)" >nul 2>nul
-    if not errorlevel 1 (
-        set "SAFARI_PY=%SYS_PY%"
-    ) else (
-        echo [Safari Setup] Creando entorno virtual aislado en venv\ ...
-        "%SYS_PY%" -m venv "%SAFARI_ROOT%\venv"
-        if errorlevel 1 (
-            echo [ERROR] No se pudo crear el entorno virtual en "%SAFARI_ROOT%\venv".
-            pause
-            exit /b 1
+        for /f "delims=" %%P in ('%%~C -c "import sys; print(sys.executable if sys.version_info >= (3, 10) else '')" 2^>nul') do (
+            if exist "%%P" set "SYS_PY=%%P"
         )
-        set "SAFARI_PY=%SAFARI_ROOT%\venv\Scripts\python.exe"
     )
 )
 
+if not defined SYS_PY goto :sin_python
+
+"%SYS_PY%" -c "import importlib.util, sys; mods=('django','cryptography','corsheaders','dotenv','openpyxl','docx','tzdata'); raise SystemExit(0 if all(importlib.util.find_spec(m) for m in mods) else 1)" >nul 2>nul
+if not errorlevel 1 (
+    set "SAFARI_PY=%SYS_PY%"
+    goto :preparar
+)
+
+echo [Safari Setup] Creando entorno virtual aislado en venv\ ...
+"%SYS_PY%" -m venv "%SAFARI_ROOT%\venv"
+if errorlevel 1 (
+    echo [ERROR] No se pudo crear el entorno virtual en "%SAFARI_ROOT%\venv".
+    pause
+    exit /b 1
+)
+set "SAFARI_PY=%SAFARI_ROOT%\venv\Scripts\python.exe"
+
+:preparar
 echo [Safari Setup] Python activo: %SAFARI_PY%
 "%SAFARI_PY%" "%SAFARI_ROOT%\scripts\preparar_entorno.py"
 if errorlevel 1 (
@@ -101,9 +90,13 @@ if errorlevel 1 (
 )
 exit /b 0
 
-:detectar_python
-set "CAND=%~1"
-for /f "delims=" %%P in ('%CAND% -c "import sys; print(sys.executable if sys.version_info >= (3, 10) else '')" 2^>nul') do (
-    if not "%%P"=="" set "SYS_PY=%%P"
-)
-exit /b 0
+:sin_python
+echo [ERROR] No se encontro Python 3.10 o superior instalado en este equipo.
+echo.
+echo Instala Python 3.14 desde:
+echo   https://www.python.org/downloads/
+echo O ejecuta en PowerShell:
+echo   winget install Python.Python.3.14
+echo.
+pause
+exit /b 1
