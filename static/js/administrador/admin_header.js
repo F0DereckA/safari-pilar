@@ -103,3 +103,24 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 });
+
+// Los accesos de Gestión reutilizan el botón original para cargar los datos del registro.
+function abrirFormularioGestion() {
+    const destino = window.location.hash.slice(1);
+    const perfil = /^modalEditarTrabajador_(\d+)$/.exec(destino);
+    let boton;
+    if (perfil) {
+        boton = document.getElementById('editarPerfil_' + perfil[1]);
+    } else if (/^modal(Crear(Trabajador|Mesa|Producto)|Editar(Mesa|Producto)_\d+)$/.test(destino)) {
+        boton = document.querySelector('[data-bs-target="#' + destino + '"]');
+    } else {
+        return;
+    }
+    if (boton && window.bootstrap?.Modal) {
+        boton.click();
+        history.replaceState(history.state, '', location.pathname + location.search);
+    }
+}
+
+window.addEventListener('load', abrirFormularioGestion);
+window.addEventListener('hashchange', abrirFormularioGestion);

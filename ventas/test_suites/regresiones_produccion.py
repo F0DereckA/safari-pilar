@@ -54,6 +54,31 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
         Ticket.objects.create(venta=venta, tipo_destino='COCINA', codigo=f'COC-{venta.pk}')
         return comprobante
 
+    def test_destinos_gestion_conservan_registro_y_local(self):
+        mesa = Mesa.objects.create(punto_venta=self.pv, identificador='RutaTest', capacidad=4)
+        self.client.force_login(self.admin_user)
+        gestion = self.client.get(reverse('administrador_gestion'))
+        perfil_id = self.cajero_user.perfil.pk
+        for modulo, tipo, pk in (
+            ('trabajadores', 'Trabajador', perfil_id),
+            ('productos', 'Producto', self.producto.pk),
+            ('mesas', 'Mesa', mesa.pk),
+        ):
+            with self.subTest(modulo=modulo):
+                url = reverse('administrador_' + modulo)
+                self.assertContains(gestion, f'href="{url}#modalCrear{tipo}"')
+                self.assertContains(self.client.get(url), f'id="modalCrear{tipo}"')
+                if modulo == 'mesas':
+                    url += f'?local_id={self.pv.pk}'
+                destino = f'modalEditar{tipo}_{pk}'
+                self.assertContains(gestion, f'href="{url}#{destino}"')
+                pagina = self.client.get(url)
+                if modulo == 'trabajadores':
+                    self.assertContains(pagina, f'id="editarPerfil_{pk}"')
+                    destino = 'modalEditarTrabajador'
+                self.assertContains(pagina, f'id="{destino}"')
+                self.assertContains(pagina, f'data-bs-target="#{destino}"')
+
     def test_propina_comprobantes_local_pos_e_historial(self):
         from ventas.utils import _parsear_monto_propina_seguro
 

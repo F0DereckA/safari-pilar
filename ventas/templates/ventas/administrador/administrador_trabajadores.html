@@ -146,7 +146,7 @@
                     <select id="filtroLocal" class="form-select filter-select">
                         <option value="todos">Todos los Locales</option>
                         {% for loc in locales %}
-                        <option value="{{ loc.id }}">{{ loc.nombre }}</option>
+                        <option value="{{ loc.id }}"{% if request.GET.local_id == loc.id|stringformat:'s' %} selected{% endif %}>{{ loc.nombre }}</option>
                         {% endfor %}
                         <option value="sin_local">Sin Local Asignado</option>
                     </select>
@@ -330,7 +330,7 @@
                                             title="Modificar datos del colaborador"
                                             aria-label="Modificar a {{ t.usuario.get_full_name|default:t.usuario.username }}"
                                             data-bs-toggle="modal"
-                                            data-bs-target="#modalEditarTrabajador"
+                                            id="editarPerfil_{{ t.id }}" data-bs-target="#modalEditarTrabajador"
                                             data-perfil-id="{{ t.id }}"
                                             data-first-name="{{ t.usuario.first_name }}"
                                             data-last-name="{{ t.usuario.last_name }}"

@@ -114,7 +114,7 @@
         <div class="alert alert-warning rounded-4" role="alert">
             <h2 class="h5">Sin local asignado</h2>
             {% if ruta_monitor_pos == 'administrador_pos' %}
-            Asigna un local a tu perfil en <a class="alert-link" href="{% url 'administrador_trabajadores' %}">Trabajadores</a> antes de abrir la caja.
+            Asigna un local a tu perfil en <a class="alert-link" href="{% url 'administrador_trabajadores' %}{% if request.user.perfil.id %}#modalEditarTrabajador_{{ request.user.perfil.id }}{% endif %}">Trabajadores</a> antes de abrir la caja.
             {% else %}
             Solicita al administrador que te asigne un local antes de abrir la caja.
             {% endif %}
