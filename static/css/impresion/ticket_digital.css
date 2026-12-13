@@ -65,6 +65,9 @@ body {
 
 /* Estilos de Impresión Térmica Directa (RF09.3) */
 @media (max-width: 480px) {
+    .ticket-wrapper .no-print .d-flex { flex-wrap: wrap; gap: .5rem; }
+    .ticket-destination-badge { white-space: normal; max-width: 100%; }
+    .ticket-wrapper .no-print .btn { white-space: normal; }
     body { padding: 1rem .5rem; }
     .thermal-ticket-card { padding: 1.25rem .5rem; }
     .ticket-paper-content { font-size: min(.95rem, 3.4vw); }

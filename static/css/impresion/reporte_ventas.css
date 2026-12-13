@@ -46,6 +46,22 @@ body {
 .no-print {
     margin-bottom: 20px;
 }
+@media screen and (max-width: 767px) {
+    .page-container { margin: 0; padding: 1rem; }
+    .page-container .no-print, .brand-header {
+        flex-direction: column;
+        align-items: stretch !important;
+        gap: .75rem;
+    }
+    .brand-header .text-end { text-align: left !important; }
+    .page-container .badge { white-space: normal; }
+    .page-container .row > .col-3 { width: 50%; }
+    .kpi-card { padding: .5rem; height: 100%; }
+    .kpi-card .kpi-num { font-size: 1.05rem; overflow-wrap: anywhere; }
+    .firmas-reporte .border-top { max-width: 100%; }
+    .page-container .table-custom { min-width: 34rem; }
+}
+
 @media print {
     body {
         background: #ffffff;
@@ -58,7 +74,28 @@ body {
         max-width: 100%;
         padding-block: 12mm;
     }
-    tr { break-inside: avoid; }
+    body { font-size: 9.5pt; }
+    .brand-header { padding-bottom: 8px; margin-bottom: 10px; }
+    .page-container .p-3 { padding: 8px !important; }
+    .page-container .table { margin-bottom: 0; }
+    .page-container .table-sm > :not(caption) > * > * { padding-block: 2px; }
+    .page-container .h5 { font-size: 13pt; }
+    .page-container > .row > .col-md-6 { width: 50%; }
+    .page-container > section .col-md-3 { width: 25%; }
+    .page-container .fs-5, .kpi-card .kpi-num { font-size: 12pt !important; }
+    .kpi-card { padding: 8px; height: 100%; }
+    .page-container .mb-4, .page-container .mb-5 { margin-bottom: 12px !important; }
+    .table-responsive { overflow: visible; }
+    .table-custom thead th { font-size: 8pt; }
+    .table-custom > :not(caption) > * > * { padding: 3px 4px; }
+    .reporte-mes .detalle-reporte, .reporte-15_meses .detalle-reporte {
+        break-before: page;
+        padding-top: 12mm;
+    }
+    .firmas-reporte { margin-top: 0 !important; padding-top: 18px !important; }
+    h2 { break-after: avoid; }
+    tr, .firmas-reporte, .page-container > section { break-inside: avoid; }
+    tfoot { display: table-row-group; }
     thead { display: table-header-group; }
     .no-print {
         display: none !important;

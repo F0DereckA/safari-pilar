@@ -66,26 +66,20 @@ function obtenerDataTemporalidad(tipo) {
 
 function renderizarChart(tipo) {
     const ctx = document.getElementById('mixedChart').getContext('2d');
-    let dataSelected, labelVentas, labelGanancias, tituloText, subtituloText;
+    let dataSelected, tituloText, subtituloText;
 
     if (tipo === 'hora') {
         dataSelected = dataPorHora;
-        labelVentas = 'Ventas por Hora ($ CLP)';
-        labelGanancias = 'Ganancia por Hora ($ CLP)';
-        tituloText = 'DISTRIBUCIÓN HORARIA REAL: VENTAS Y GANANCIAS EN VIVO';
-        subtituloText = 'Curva de flujo por hora según transacciones reales registradas en Parque Safari';
+        tituloText = 'Ventas por hora';
+        subtituloText = 'Ventas agrupadas por hora en el período seleccionado · Montos en CLP';
     } else if (tipo === 'dia') {
         dataSelected = dataPorDia;
-        labelVentas = 'Ventas Diarias ($ CLP)';
-        labelGanancias = 'Ganancia Diaria ($ CLP)';
-        tituloText = 'EVOLUCIÓN DIARIA DEL PERÍODO: VENTAS Y GANANCIAS REALES';
-        subtituloText = 'Registro diario de ingresos reales en la base de datos oficial';
+        tituloText = 'Evolución diaria de ventas';
+        subtituloText = 'Ventas por día del período seleccionado · Montos en CLP';
     } else {
         dataSelected = data15Meses;
-        labelVentas = 'Ventas Mensuales ($ CLP)';
-        labelGanancias = 'Ganancia Mensual ($ CLP)';
-        tituloText = 'EVOLUCIÓN MENSUAL HISTÓRICA: VENTAS TOTALES Y COMPARATIVA REAL';
-        subtituloText = 'Historial de meses registrados en base de datos • Auditoría 100% verificada';
+        tituloText = 'Evolución mensual de ventas';
+        subtituloText = 'Historial de los últimos 15 meses · Montos en CLP';
     }
 
     document.getElementById('chartTitulo').innerText = tituloText;
@@ -102,7 +96,7 @@ function renderizarChart(tipo) {
                 // BARRAS: Ventas
                 {
                     type: 'bar',
-                    label: labelVentas,
+                    label: 'Ventas',
                     data: dataSelected.ventas,
                     backgroundColor: 'rgba(198, 40, 40, 0.75)',
                     hoverBackgroundColor: 'rgba(198, 40, 40, 0.95)',
@@ -115,7 +109,7 @@ function renderizarChart(tipo) {
                 // LÍNEA: Ganancias (Requisito clave: diagrama de barras con línea de ganancia)
                 {
                     type: 'line',
-                    label: labelGanancias,
+                    label: 'Ganancia estimada',
                     data: dataSelected.ganancias,
                     borderColor: '#f59e0b',
                     backgroundColor: 'rgba(245, 158, 11, 0.2)',
@@ -225,6 +219,92 @@ function cambiarTemporalidad(tipo) {
 
 
 // Control dinámico de campos en el modal de exportación
+function iniciarCalendarioReporte() {
+    const fecha = document.getElementById('inputFechaDia');
+    const selector = document.getElementById('fechaReporte');
+    if (!selector || !fecha?.value || !fecha.min || !fecha.max) return;
+
+    const abrir = document.getElementById('abrirFechaReporte');
+    const panel = document.getElementById('calendarioReporte');
+    const meses = document.getElementById('mesCalendarioReporte');
+    const anterior = document.getElementById('mesAnteriorReporte');
+    const siguiente = document.getElementById('mesSiguienteReporte');
+    const dias = document.getElementById('diasReporte');
+    const formato = new Intl.DateTimeFormat('es-CL', { dateStyle: 'long', timeZone: 'UTC' });
+    const mesTexto = new Intl.DateTimeFormat('es-CL', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const iso = fechaUTC => fechaUTC.toISOString().slice(0, 10);
+    const inicio = new Date(fecha.min.slice(0, 7) + '-01');
+    for (let mes = inicio; iso(mes) <= fecha.max; mes.setUTCMonth(mes.getUTCMonth() + 1)) {
+        meses.add(new Option(mesTexto.format(mes), iso(mes).slice(0, 7)));
+    }
+
+    function cerrar() {
+        panel.hidden = true;
+        abrir.setAttribute('aria-expanded', 'false');
+        abrir.querySelector('span').textContent = formato.format(new Date(fecha.value));
+    }
+
+    function elegir(valor) {
+        fecha.value = valor;
+        fecha.dispatchEvent(new Event('change', { bubbles: true }));
+        cerrar();
+        abrir.focus();
+    }
+
+    function mostrarMes() {
+        anterior.disabled = meses.selectedIndex === 0;
+        siguiente.disabled = meses.selectedIndex === meses.length - 1;
+        const dia = new Date(meses.value + '-01');
+        const desplazamiento = (dia.getUTCDay() + 6) % 7;
+        dias.replaceChildren();
+        for (let i = 0; i < desplazamiento; i++) dias.append(document.createElement('span'));
+        while (iso(dia).startsWith(meses.value)) {
+            const valor = iso(dia);
+            const boton = document.createElement('button');
+            boton.type = 'button';
+            boton.textContent = dia.getUTCDate();
+            boton.disabled = valor < fecha.min || valor > fecha.max;
+            boton.setAttribute('aria-label', formato.format(dia));
+            boton.setAttribute('aria-pressed', String(valor === fecha.value));
+            boton.addEventListener('click', () => elegir(valor));
+            dias.append(boton);
+            dia.setUTCDate(dia.getUTCDate() + 1);
+        }
+    }
+
+    abrir.addEventListener('click', () => {
+        if (!panel.hidden) return cerrar();
+        meses.value = fecha.value.slice(0, 7);
+        mostrarMes();
+        panel.hidden = false;
+        abrir.setAttribute('aria-expanded', 'true');
+        dias.querySelector('[aria-pressed="true"]')?.focus();
+    });
+    meses.addEventListener('change', mostrarMes);
+    anterior.addEventListener('click', () => { meses.selectedIndex--; mostrarMes(); });
+    siguiente.addEventListener('click', () => { meses.selectedIndex++; mostrarMes(); });
+    document.getElementById('hoyReporte').addEventListener('click', () => elegir(fecha.max));
+    document.getElementById('cerrarFechaReporte').addEventListener('click', () => {
+        cerrar();
+        abrir.focus();
+    });
+    selector.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !panel.hidden) {
+            event.stopPropagation();
+            cerrar();
+            abrir.focus();
+        }
+    });
+    fecha.form.addEventListener('change', event => {
+        if (event.target.name === 'tipo_rango') cerrar();
+    });
+    document.getElementById('modalExportarVentas').addEventListener('hidden.bs.modal', cerrar);
+    cerrar();
+    fecha.labels[0].htmlFor = abrir.id;
+    fecha.hidden = true;
+    selector.hidden = false;
+}
+
 function actualizarControlesRango() {
     const r15 = document.getElementById('rango15Meses');
     const rMes = document.getElementById('rangoMes');
@@ -341,6 +421,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('input[name="tipo_rango"]').forEach(radio => {
         radio.addEventListener('change', actualizarControlesRango);
     });
+    iniciarCalendarioReporte();
     actualizarControlesRango();
     renderizarChart('mes');
     renderizarDonutMediosPago();
@@ -419,7 +500,7 @@ async function autoSincronizarDashboard() {
         const doc = parser.parseFromString(html, 'text/html');
         if (!doc.getElementById('contenedorDashboardKPIs')) return;
 
-        ['contenedorDashboardKPIs', 'seccionTablaMeses'].forEach(id => {
+        ['contenedorDashboardKPIs', 'resumenPropinasDashboard', 'seccionTablaMeses'].forEach(id => {
             const nuevoEl = doc.getElementById(id);
             const actualEl = document.getElementById(id);
             if (nuevoEl && actualEl && nuevoEl.innerHTML.trim() !== actualEl.innerHTML.trim()) {

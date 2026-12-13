@@ -84,107 +84,58 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
                 "total": float(v.total)
             })
 
-    elif tipo_rango == 'semana':
-        fecha_ref = timezone.localdate()
-        if fecha_str:
-            try:
-                fecha_ref = datetime.datetime.strptime(fecha_str, '%Y-%m-%d').date()
-            except Exception:
-                fecha_ref = timezone.localdate()
-
-        inicio_semana = fecha_ref - datetime.timedelta(days=fecha_ref.weekday())
-        fin_semana = inicio_semana + datetime.timedelta(days=6)
-        titulo_periodo = f"Semana del {inicio_semana.strftime('%d/%m/%Y')} al {fin_semana.strftime('%d/%m/%Y')}"
-
-        inicio_dt, fin_dt = _rango_dt_local(inicio_semana, fin_semana)
-        ventas_sem = ventas_qs.filter(fecha_hora__gte=inicio_dt, fecha_hora__lt=fin_dt)
-        ventas_periodo_qs = ventas_sem
-
-        dias_agrupados = {
-            row['dia_trunc']: row
-            for row in ventas_sem.annotate(dia_trunc=TruncDate('fecha_hora'))
-            .values('dia_trunc')
-            .annotate(
-                total=Sum('total'),
-                tickets=Count('id', filter=Q(venta_origen__isnull=True)),
-            )
-        }
-        dias_nombre = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
-        for idx, dia in enumerate(dias_nombre):
-            f_d = inicio_semana + datetime.timedelta(days=idx)
-            datos_dia = dias_agrupados.get(f_d, {})
-            sub_total = datos_dia.get('total') or Decimal('0')
-            tickets_dia = datos_dia.get('tickets') or 0
-            total_ventas += sub_total
-            total_tickets += tickets_dia
-            filas_detalle.append({
-                "dia": dia,
-                "fecha": f_d.strftime('%d/%m/%Y'),
-                "local": nombre_local,
-                "tickets": tickets_dia,
-                "total": int(sub_total)
-            })
-
-    elif tipo_rango == 'mes':
-        mes_val = mes_str or timezone.localdate().strftime('%Y-%m')
-        try:
-            partes = mes_val.split('-')
-            y, m = int(partes[0]), int(partes[1])
-        except Exception:
-            y, m = timezone.localdate().year, timezone.localdate().month
-
+    elif tipo_rango in ('semana', 'mes'):
         import calendar
-        dias_en_mes = calendar.monthrange(y, m)[1]
-        inicio_mes = datetime.date(y, m, 1)
-        fin_mes = datetime.date(y, m, dias_en_mes)
-        meses_nombres = {
-            1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril", 5: "Mayo", 6: "Junio",
-            7: "Julio", 8: "Agosto", 9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
-        }
-        titulo_periodo = f"Mes de {meses_nombres.get(m, str(m))} {y}"
 
-        inicio_dt, fin_dt = _rango_dt_local(inicio_mes, fin_mes)
-        ventas_mes = ventas_qs.filter(fecha_hora__gte=inicio_dt, fecha_hora__lt=fin_dt)
-        ventas_periodo_qs = ventas_mes
+        if tipo_rango == 'semana':
+            try:
+                referencia = datetime.date.fromisoformat(fecha_str or '')
+            except ValueError:
+                referencia = timezone.localdate()
+            inicio = referencia - datetime.timedelta(days=referencia.weekday())
+            fin = inicio + datetime.timedelta(days=6)
+            titulo_periodo = f"Semana del {inicio:%d/%m/%Y} al {fin:%d/%m/%Y}"
+        else:
+            try:
+                inicio = datetime.datetime.strptime(mes_str or '', '%Y-%m').date()
+            except ValueError:
+                inicio = timezone.localdate().replace(day=1)
+            fin = inicio.replace(day=calendar.monthrange(inicio.year, inicio.month)[1])
+            titulo_periodo = f"Mes completo del {inicio:%d/%m/%Y} al {fin:%d/%m/%Y}"
 
-        dias_mes_agrupados = (
-            ventas_mes.annotate(dia_trunc=TruncDate('fecha_hora'))
-            .values('dia_trunc')
-            .annotate(
-                total=Sum('total'),
+        inicio_dt, fin_dt = _rango_dt_local(inicio, fin)
+        ventas_periodo_qs = ventas_qs.filter(fecha_hora__gte=inicio_dt, fecha_hora__lt=fin_dt)
+        por_dia = {
+            fila['fecha']: fila
+            for fila in ventas_periodo_qs.annotate(fecha=TruncDate('fecha_hora'))
+            .values('fecha').annotate(
+                recaudado=Sum('total'), propinas=Sum('propina'), redondeo=Sum('redondeo_ley_20956'),
                 tickets=Count('id', filter=Q(venta_origen__isnull=True)),
             )
-        )
-        semanas_acum = {i: {'total': Decimal('0'), 'tickets': 0} for i in range(1, 5)}
-        for row in dias_mes_agrupados:
-            dt_dia = row['dia_trunc']
-            if dt_dia is None:
-                continue
-            sem_idx = min(4, ((dt_dia.day - 1) // 7) + 1)
-            sub_tot = row['total'] or Decimal('0')
-            sub_tkt = row['tickets'] or 0
-            semanas_acum[sem_idx]['total'] += sub_tot
-            semanas_acum[sem_idx]['tickets'] += sub_tkt
-            total_ventas += sub_tot
-            total_tickets += sub_tkt
-
-        dias_por_semana = 7
-        for sem_i in range(1, 5):
-            d_ini = 1 + (sem_i - 1) * dias_por_semana
-            d_fin = min(dias_en_mes, sem_i * dias_por_semana) if sem_i < 4 else dias_en_mes
+        }
+        nombres = ('Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo')
+        for indice in range((fin - inicio).days + 1):
+            fecha = inicio + datetime.timedelta(days=indice)
+            fila = por_dia.get(fecha, {})
+            total = int(fila.get('recaudado') or 0)
+            propinas = int(fila.get('propinas') or 0)
+            redondeo = int(fila.get('redondeo') or 0)
+            tickets = fila.get('tickets', 0)
+            total_ventas += total
+            total_tickets += tickets
             filas_detalle.append({
-                "semana": f"Semana #{sem_i} ({d_ini} al {d_fin})",
-                "local": nombre_local,
-                "tickets": semanas_acum[sem_i]['tickets'],
-                "total": int(semanas_acum[sem_i]['total']),
-                "margen": "46.0%"
+                'fecha': fecha.strftime('%d/%m/%Y'), 'dia': nombres[fecha.weekday()],
+                'tickets': tickets, 'total': total, 'consumo': total - propinas - redondeo,
+                'propinas': propinas, 'redondeo': redondeo, 'local': nombre_local,
             })
 
     else:  # '15_meses' / comparativa histórica real (últimos 15 meses)
         tipo_rango = '15_meses'
-        titulo_periodo = "Comparativa Histórica Real de Ventas y Rendimiento"
-        hace_15_meses = _inicio_ultimos_15_meses()
-        ventas_15m = ventas_qs.filter(fecha_hora__gte=hace_15_meses)
+        hoy = timezone.localdate()
+        hace_15_meses = _inicio_ultimos_15_meses(hoy)
+        _, fin_dt = _rango_dt_local(hoy, hoy)
+        titulo_periodo = f"Histórico de 15 meses · {hace_15_meses:%m/%Y} a {hoy:%m/%Y}"
+        ventas_15m = ventas_qs.filter(fecha_hora__gte=hace_15_meses, fecha_hora__lt=fin_dt)
         ventas_periodo_qs = ventas_15m
 
         meses_agrupados = (
@@ -204,11 +155,14 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
             7: "Jul", 8: "Ago", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dic"
         }
         venta_anterior = None
-        for row in meses_agrupados:
-            dt = row['mes_trunc']
+        por_mes = {fila['mes_trunc'].date(): fila for fila in meses_agrupados}
+        for indice in range(15):
+            anio, mes = divmod(hace_15_meses.month - 1 + indice, 12)
+            dt = datetime.date(hace_15_meses.year + anio, mes + 1, 1)
+            row = por_mes.get(dt, {})
             mes_label = f"{meses_nombres.get(dt.month, str(dt.month))} {dt.year}"
-            row_ventas = row['ventas'] or Decimal('0')
-            row_tickets = row['tickets'] or 0
+            row_ventas = row.get('ventas') or Decimal('0')
+            row_tickets = row.get('tickets') or 0
             total_ventas += row_ventas
             total_tickets += row_tickets
             v_monto = float(row_ventas)
@@ -217,7 +171,7 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
             if venta_anterior and venta_anterior > 0:
                 crecimiento = round(((v_monto - venta_anterior) / venta_anterior) * 100, 1)
             else:
-                crecimiento = 0.0
+                crecimiento = None
             venta_anterior = v_monto
 
             filas_detalle.append({
@@ -225,8 +179,8 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
                 "periodo": dt.strftime('%Y-%m'),
                 "ventas": int(v_monto),
                 "ganancia": int(ganancia),
-                "margen": "46.0%",
-                "crecimiento": f"{crecimiento:+.1f}%",
+                "margen": "46% neto" if row_ventas else "—",
+                "crecimiento": f"{crecimiento:+.1f}%" if crecimiento is not None else "—",
                 "tickets": row_tickets
             })
 
@@ -276,6 +230,12 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
     return {
         "tipo_rango": tipo_rango,
         "titulo_periodo": titulo_periodo,
+        "titulo_detalle": {
+            "dia": "Ventas pagadas por hora de emisión",
+            "semana": "Recaudación diaria de lunes a domingo",
+            "mes": "Recaudación por día del mes",
+            "15_meses": "Ventas y ganancia estimada por mes",
+        }[tipo_rango],
         "nombre_local": nombre_local,
         "total_ventas": int(total_ventas),
         "total_neto_sin_iva": total_neto_sin_iva,
@@ -388,7 +348,7 @@ def generar_excel_ventas(datos):
         ("Total Ventas (CLP)", f"${datos['total_ventas']:,}".replace(",", "."), "A", "B"),
         ("Tickets Emitidos", f"{datos['total_tickets']:,}".replace(",", "."), "C", "D"),
         ("Ticket Promedio", f"${datos['ticket_promedio']:,}".replace(",", "."), "E", "E"),
-        ("Margen Estimado", datos["margen_promedio"], "F", "G"),
+        ("Ganancia est. (46% neto)", f"${datos['ganancia_estimada']:,}".replace(",", "."), "F", "G"),
     ]
     for lbl, val, col1, col2 in kpis:
         cell_lbl = ws[f"{col1}7"]
@@ -407,7 +367,7 @@ def generar_excel_ventas(datos):
 
     # 4. TABLA DETALLE SEGÚN RANGO
     start_row = 11
-    ws[f"A{start_row}"] = "DETALLE DE OPERACIONES / HISTÓRICO"
+    ws[f"A{start_row}"] = datos["titulo_detalle"].upper()
     ws.merge_cells(f"A{start_row}:G{start_row}")
     ws[f"A{start_row}"].font = font_sub
     ws[f"A{start_row}"].fill = fill_gold
@@ -415,7 +375,7 @@ def generar_excel_ventas(datos):
 
     start_row += 1
     if datos["tipo_rango"] == "15_meses":
-        headers = ["Mes", "Período", "Ventas CLP", "Ganancia CLP", "Margen %", "Crecimiento", "Tickets"]
+        headers = ["Mes", "Período", "Ventas CLP", "Ganancia est. CLP", "Margen %", "Crecimiento", "Tickets"]
         for col_idx, h in enumerate(headers, start=1):
             c = ws.cell(row=start_row, column=col_idx, value=h)
             c.font = font_header
@@ -461,7 +421,7 @@ def generar_excel_ventas(datos):
             ws.cell(row=start_row, column=7, value="COMPLETADA").border = thin_border
 
     else:  # semana o mes
-        headers = ["Período / Subdivisión", "Local", "Tickets", "Ventas CLP", "Participación %", "", ""]
+        headers = ["Fecha", "Día", "Tickets", "Total pagado", "Consumo", "Propinas", "Redondeo"]
         for col_idx, h in enumerate(headers, start=1):
             c = ws.cell(row=start_row, column=col_idx, value=h)
             c.font = font_header
@@ -471,19 +431,16 @@ def generar_excel_ventas(datos):
 
         for item in datos["filas_detalle"]:
             start_row += 1
-            nom = item.get("dia") or item.get("semana")
-            ws.cell(row=start_row, column=1, value=sanitizar_celda_excel(nom)).border = thin_border
-            ws.cell(row=start_row, column=2, value=sanitizar_celda_excel(item["local"])).border = thin_border
-            c_t = ws.cell(row=start_row, column=3, value=item["tickets"])
-            c_t.number_format = '#,##0'
-            c_t.border = thin_border
-            c_m = ws.cell(row=start_row, column=4, value=item["total"])
-            c_m.number_format = '$#,##0'
-            c_m.border = thin_border
-            pct = f"{(item['total'] / max(1, datos['total_ventas']) * 100):.1f}%"
-            ws.cell(row=start_row, column=5, value=pct).border = thin_border
-            ws.cell(row=start_row, column=6, value="").border = thin_border
-            ws.cell(row=start_row, column=7, value="").border = thin_border
+            for col, clave in enumerate(("fecha", "dia", "tickets", "total", "consumo", "propinas", "redondeo"), 1):
+                celda = ws.cell(row=start_row, column=col, value=item[clave])
+                celda.border = thin_border
+                if col >= 4:
+                    celda.number_format = '$#,##0'
+
+    if not datos["filas_detalle"]:
+        start_row += 1
+        ws.merge_cells(f"A{start_row}:G{start_row}")
+        ws[f"A{start_row}"] = "Sin ventas pagadas en esta fecha."
 
     # Fila de Total
     start_row += 1
@@ -603,12 +560,13 @@ def generar_word_ventas(datos):
     p_meta.runs[0].font.size = Pt(12)
     p_meta.runs[0].font.color.rgb = RGBColor(139, 0, 0)
 
-    t_meta = doc.add_table(rows=9, cols=2)
+    t_meta = doc.add_table(rows=10, cols=2)
     t_meta.alignment = WD_TABLE_ALIGNMENT.CENTER
     meta_rows = [
         ("Fecha y Hora de Emisión:", datos["fecha_emision"]),
         ("Punto Gastronómico:", datos["nombre_local"]),
         ("Total Ventas Recaudado:", f"${datos['total_ventas']:,} CLP".replace(",", ".")),
+        ("Ganancia estimada (46% del neto):", f"${datos['ganancia_estimada']:,} CLP".replace(",", ".")),
         ("Total Consumo:", f"${datos['total_consumo']:,} CLP".replace(",", ".")),
         ("Redondeo:", f"${datos['total_redondeo']:,} CLP".replace(",", ".")),
         ("Consumo Neto Afecto (sin IVA):", f"${datos.get('total_neto_sin_iva', 0):,} CLP".replace(",", ".")),
@@ -660,17 +618,20 @@ def generar_word_ventas(datos):
 
     # DETALLE DE FILAS
     p_det = doc.add_paragraph()
-    p_det.add_run("4. DETALLE DE OPERACIONES / COMPARATIVA\n").bold = True
+    if datos["tipo_rango"] in ("mes", "15_meses"):
+        p_det.paragraph_format.page_break_before = True
+    p_det.add_run("4. " + datos["titulo_detalle"].upper()).bold = True
     p_det.runs[0].font.size = Pt(12)
     p_det.runs[0].font.color.rgb = RGBColor(139, 0, 0)
 
+    doc.add_paragraph(f"{datos['titulo_periodo']} · {datos['nombre_local']}")
     if datos["tipo_rango"] == "15_meses":
         t_det = doc.add_table(rows=1, cols=5)
         t_det.alignment = WD_TABLE_ALIGNMENT.CENTER
         h_c = t_det.rows[0].cells
         h_c[0].paragraphs[0].add_run("Mes").bold = True
         h_c[1].paragraphs[0].add_run("Ventas CLP").bold = True
-        h_c[2].paragraphs[0].add_run("Ganancia CLP").bold = True
+        h_c[2].paragraphs[0].add_run("Ganancia est. CLP").bold = True
         h_c[3].paragraphs[0].add_run("Margen").bold = True
         h_c[4].paragraphs[0].add_run("Tickets").bold = True
 
@@ -686,20 +647,34 @@ def generar_word_ventas(datos):
         t_det = doc.add_table(rows=1, cols=4)
         t_det.alignment = WD_TABLE_ALIGNMENT.CENTER
         h_c = t_det.rows[0].cells
-        h_c[0].paragraphs[0].add_run("Identificador / Período").bold = True
-        h_c[1].paragraphs[0].add_run("Local / Detalle").bold = True
-        h_c[2].paragraphs[0].add_run("Información").bold = True
-        h_c[3].paragraphs[0].add_run("Monto CLP").bold = True
+        diario = datos["tipo_rango"] == "dia"
+        columnas = (("Venta y hora", "Local y cajero", "Medio de pago", "Total CLP") if diario else
+                    ("Fecha y día", "Tickets", "Consumo y propina", "Total CLP"))
+        for celda, titulo in zip(h_c, columnas):
+            celda.paragraphs[0].add_run(titulo).bold = True
 
         for it in datos["filas_detalle"]:
             r = t_det.add_row().cells
-            ident = it.get("id") or it.get("dia") or it.get("semana") or "Item"
-            r[0].paragraphs[0].add_run(ident)
-            r[1].paragraphs[0].add_run(it.get("local", ""))
-            extra = it.get("metodo") or f"{it.get('tickets', 0)} tickets"
-            r[2].paragraphs[0].add_run(str(extra))
-            monto_val = it.get("total", 0)
-            r[3].paragraphs[0].add_run(f"${int(monto_val):,}".replace(",", "."))
+            if diario:
+                r[0].text = f"{it['id']}\n{it['hora']}"
+                r[1].text = f"{it['local']}\n{it['cajero']}"
+                r[2].text = it['metodo']
+            else:
+                r[0].text = f"{it['fecha']} · {it['dia']}"
+                r[1].text = str(it['tickets'])
+                r[2].text = f"${it['consumo']:,} + ${it['propinas']:,}".replace(",", ".")
+                if it['redondeo']:
+                    r[2].text += f"\nRedondeo {it['redondeo']:+d}"
+            r[3].text = f"${int(it['total']):,}".replace(",", ".")
+        if not datos["filas_detalle"]:
+            celdas = t_det.add_row().cells
+            celdas[0].merge(celdas[-1]).text = "Sin ventas pagadas en esta fecha."
+
+    if datos["tipo_rango"] == "mes":
+        for columna, ancho in zip(t_det.columns, (1.9, 0.75, 2.25, 1.7)):
+            columna.width = Inches(ancho)
+            for celda in columna.cells:
+                celda.width = Inches(ancho)
 
     # FIRMAS DE AUDITORÍA
     doc.add_paragraph().paragraph_format.space_after = Pt(25)
@@ -727,8 +702,9 @@ def generar_word_ventas(datos):
                 fondo.set(qn("w:fill"), "782332" if destacado else ("F1F5F9" if i % 2 else "FFFFFF"))
                 celda._tc.get_or_add_tcPr().append(fondo)
                 par = celda.paragraphs[0]
-                par.paragraph_format.space_before = Pt(4)
-                par.paragraph_format.space_after = Pt(4)
+                espacio = Pt(2 if tabla is t_det else 4)
+                par.paragraph_format.space_before = espacio
+                par.paragraph_format.space_after = espacio
                 if tabla is t_det and len(fila.cells) == 4 and j < 3:
                     par.alignment = WD_ALIGN_PARAGRAPH.LEFT
                 elif j:

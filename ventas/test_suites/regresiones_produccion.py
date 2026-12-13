@@ -95,6 +95,54 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
                     self.assertContains(digital, 'Propina: $0 (No incluida)')
                     self.assertNotContains(digital, 'Sugerencia de Propina')
 
+    def test_exportacion_cuatro_periodos_tres_formatos(self):
+        import calendar
+        import datetime
+        from io import BytesIO
+        from docx import Document
+        from openpyxl import load_workbook
+        from ventas.utils import _inicio_ultimos_15_meses
+
+        self.client.force_login(self.admin_user)
+        self._venta_con_propina(10, 750)
+        hoy = timezone.localdate()
+        lunes = hoy - datetime.timedelta(days=hoy.weekday())
+        for rango, cantidad, columna in (
+            ('dia', 1, 6), ('semana', 7, 4),
+            ('mes', calendar.monthrange(hoy.year, hoy.month)[1], 4), ('15_meses', 15, 3),
+        ):
+            parametros = dict(tipo_rango=rango, fecha=hoy.isoformat(), mes=hoy.strftime('%Y-%m'),
+                              local_id=self.pv.pk)
+            for formato in ('pdf', 'excel', 'word'):
+                with self.subTest(rango=rango, formato=formato):
+                    respuesta = self.client.get(reverse('exportar_reporte_ventas'),
+                                                {**parametros, 'formato': formato})
+                    self.assertEqual(respuesta.status_code, 200)
+                    if formato == 'pdf':
+                        filas = respuesta.context['datos']['filas_detalle']
+                        self.assertEqual(len(filas), cantidad)
+                        self.assertContains(respuesta, '$8.250')
+                        if rango in ('semana', 'mes'):
+                            inicio = lunes if rango == 'semana' else hoy.replace(day=1)
+                            for i, fila in enumerate(filas):
+                                fecha = (inicio + datetime.timedelta(days=i)).strftime('%d/%m/%Y')
+                                self.assertEqual(fila['fecha'], fecha)
+                                self.assertContains(respuesta, fecha)
+                        elif rango == '15_meses':
+                            self.assertEqual(filas[0]['periodo'], _inicio_ultimos_15_meses(hoy).strftime('%Y-%m'))
+                            self.assertEqual(filas[-1]['periodo'], hoy.strftime('%Y-%m'))
+                            self.assertEqual(sum(f['ventas'] for f in filas), 8250)
+                        continue
+                    archivo = BytesIO(b''.join(respuesta.streaming_content))
+                    if formato == 'excel':
+                        hoja = load_workbook(archivo, data_only=True).active
+                        self.assertEqual(hoja.max_row, 13 + cantidad)
+                        self.assertEqual(hoja.cell(hoja.max_row, columna).value, 8250)
+                    else:
+                        detalle = Document(archivo).tables[3]
+                        self.assertEqual(len(detalle.rows), cantidad + 1)
+                        self.assertTrue(any('$8.250' in c.text for fila in detalle.rows for c in fila.cells))
+
     def test_propina_dashboard_pdf_excel_word(self):
         from docx import Document
         from openpyxl import load_workbook

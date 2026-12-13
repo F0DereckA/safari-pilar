@@ -1473,19 +1473,7 @@ def _monitor_pos(request):
 
     perfil = getattr(request.user, 'perfil', None)
 
-    punto_venta = perfil.punto_venta_actual if (perfil and perfil.punto_venta_actual) else PuntoVenta.objects.filter(activo=True).first()
-
-    local_operativo = caja_activa.punto_venta if (caja_activa and caja_activa.punto_venta) else punto_venta
-
-    if not local_operativo:
-
-        local_operativo = PuntoVenta.objects.filter(activo=True).first()
-
-    if not punto_venta:
-
-        punto_venta = local_operativo
-
-
+    local_operativo = caja_activa.punto_venta if caja_activa else getattr(perfil, 'punto_venta_actual', None)
 
     # Acciones operativas sobre mesas del salón desde Caja (ocupar, liberar o cobrar mesa)
 
@@ -2601,11 +2589,8 @@ def crear_ticket(request):
 
 
 
-    perfil = getattr(request.user, 'perfil', None)
-
-    punto_venta = perfil.punto_venta_actual if (perfil and perfil.punto_venta_actual) else PuntoVenta.objects.filter(activo=True).first()
-
-
+    # El catálogo debe corresponder al mismo local que se valida al cobrar.
+    punto_venta = caja_activa.punto_venta
 
     # Procesar Venta POS real (RF07)
 

@@ -36,7 +36,7 @@
 
     <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
 
-    <link rel="stylesheet" href="{% static 'css/administrador/dashboard.css' %}?v=3.2">
+    <link rel="stylesheet" href="{% static 'css/administrador/dashboard.css' %}?v=3.4">
 
 
 
@@ -77,69 +77,27 @@
 
                 <span class="badge px-3 py-1 mb-2 fw-bold" style="background-color: var(--safari-cafe-pastel); color: var(--safari-cafe-dark); border: 1px solid var(--safari-cafe-medium);">
 
-                    <i class="bi bi-bar-chart-line-fill text-warning-emphasis me-1"></i> Inteligencia de Negocios Gastronómica
+                    <i class="bi bi-bar-chart-line-fill text-warning-emphasis me-1"></i> Control y finanzas
 
                 </span>
 
                 <h2 class="fw-bold mb-1" style="color: var(--safari-cafe-deep); font-family: 'Oswald', sans-serif;">
 
-                    DASHBOARD DE VENTAS Y COMPARATIVAS DE GANANCIA
+                    Dashboard de ventas
 
                 </h2>
 
                 <p class="text-muted mb-0 small">
 
-                    Almacenamiento histórico de hasta 15 meses. Visualización interactiva por Hora, Día o Mes con diagrama mixto de barras y líneas.
+                    Revisa la recaudación, las propinas y el rendimiento del servicio.
 
                 </p>
-
             </div>
-
-            
-
-            <!-- Selector de Temporalidad (Hora / Día / Mes) -->
-
-            <div>
-
-                                <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
-
-                    <div class="timeframe-selector">
-
-                        <button type="button" class="btn-timeframe" id="btnHora" data-timeframe="hora" aria-pressed="false">
-
-                            <i class="bi bi-clock me-1"></i> Por Hora
-
-                        </button>
-
-                        <button type="button" class="btn-timeframe" id="btnDia" data-timeframe="dia" aria-pressed="false">
-
-                            <i class="bi bi-calendar-date me-1"></i> Por Día
-
-                        </button>
-
-                        <button type="button" class="btn-timeframe active" id="btnMes" data-timeframe="mes" aria-pressed="true">
-
-                            <i class="bi bi-calendar-range me-1"></i> Por Mes (15 Meses)
-
-                        </button>
-
-                    </div>
-
-                    <button type="button" class="btn btn-danger btn-sm px-3 py-2 rounded-pill fw-bold shadow-sm d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#modalExportarVentas" title="Descargar reporte de ventas en Excel, Word o PDF">
-
-                        <i class="bi bi-file-earmark-arrow-down-fill fs-6"></i>
-
-                        <span>Exportar Reporte</span>
-
-                    </button>
-
-                </div>
-
-            </div>
-
+            <button type="button" class="btn btn-danger btn-sm px-3 py-2 rounded-pill fw-bold shadow-sm d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#modalExportarVentas" title="Descargar reporte de ventas en Excel, Word o PDF">
+                <i class="bi bi-file-earmark-arrow-down-fill fs-6"></i>
+                <span>Exportar Reporte</span>
+            </button>
         </div>
-
-
 
         <!-- FORMULARIO DE FILTROS EN TIEMPO REAL (Filtros en Tiempo Real) -->
 
@@ -147,7 +105,7 @@
 
             <div class="card-body p-3 bg-white rounded-4">
 
-                <form method="GET" action="{% url 'administrador_dashboard' %}" class="row g-2 align-items-end">
+                <form method="GET" action="{% url 'administrador_dashboard' %}" class="dashboard-filtros">
 
                     <div class="col-md-3 col-sm-6">
 
@@ -201,17 +159,17 @@
 
                     </div>
 
-                    <div class="col-md-1 col-12 d-flex gap-1">
+                    <div class="d-flex gap-2 text-nowrap">
 
-                        <button type="submit" class="btn btn-danger btn-sm rounded-3 w-100 fw-bold" title="Aplicar filtros en vivo" aria-label="Aplicar filtros en vivo">
+                        <button type="submit" class="btn btn-danger btn-sm rounded-3 flex-fill text-nowrap fw-bold" title="Aplicar filtros en vivo" aria-label="Aplicar filtros en vivo">
 
-                            <i class="bi bi-funnel-fill" aria-hidden="true"></i>
+                            <i class="bi bi-funnel-fill" aria-hidden="true"></i> Filtrar
 
                         </button>
 
-                        <a href="{% url 'administrador_dashboard' %}" class="btn btn-outline-secondary btn-sm rounded-3" title="Restablecer" aria-label="Restablecer filtros">
+                        <a href="{% url 'administrador_dashboard' %}" class="btn btn-outline-secondary btn-sm rounded-3 flex-fill text-nowrap" title="Restablecer" aria-label="Restablecer filtros">
 
-                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Limpiar
 
                         </a>
 
@@ -229,7 +187,7 @@
 
         <!-- TARJETAS DE KPIS FINANCIEROS Y OPERATIVOS 100% REALES  -->
 
-        <div class="row g-3 mb-4 safari-kpi-grid">
+        <div class="dashboard-indicadores mb-4">
 
             
 
@@ -237,7 +195,7 @@
 
             <div class="col-sm-6 col-xl-3">
 
-                <div class="comparison-card safari-kpi-card border-start border-4 border-danger">
+                <div class="comparison-card border-start border-4 border-danger">
 
                     <div class="d-flex justify-content-between align-items-center mb-2">
 
@@ -251,7 +209,7 @@
 
                     <div class="text-muted small mt-1">
 
-                        Recaudación en período seleccionado
+                        Recaudación del período
 
                     </div>
 
@@ -265,7 +223,7 @@
 
             <div class="col-sm-6 col-xl-3">
 
-                <div class="comparison-card safari-kpi-card border-start border-4 border-warning">
+                <div class="comparison-card border-start border-4 border-warning">
 
                     <div class="d-flex justify-content-between align-items-center mb-2">
 
@@ -279,7 +237,7 @@
 
                     <div class="text-muted small mt-1">
 
-                        Consumo promedio por boleta/comprobante
+                        Recaudación media por ticket
 
                     </div>
 
@@ -293,11 +251,11 @@
 
             <div class="col-sm-6 col-xl-3">
 
-                <div class="comparison-card safari-kpi-card border-start border-4 border-info">
+                <div class="comparison-card border-start border-4 border-info">
 
                     <div class="d-flex justify-content-between align-items-center mb-2">
 
-                        <span class="text-uppercase fw-bold text-muted small" style="letter-spacing: 0.5px;">Tiempo Espera Total</span>
+                        <span class="text-uppercase fw-bold text-muted small" style="letter-spacing: 0.5px;">Espera promedio</span>
 
                         <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle fw-bold">{{ tiempos.total_entregados }} entregas</span>
 
@@ -307,7 +265,7 @@
 
                     <div class="text-muted small mt-1">
 
-                        Promedio desde comanda a entrega en mesa
+                        De la comanda a la entrega
 
                     </div>
 
@@ -321,13 +279,13 @@
 
             <div class="col-sm-6 col-xl-3">
 
-                <div class="comparison-card safari-kpi-card border-start border-4 border-success">
+                <div class="comparison-card border-start border-4 border-success">
 
                     <div class="d-flex justify-content-between align-items-center mb-2">
 
-                        <span class="text-uppercase fw-bold text-muted small" style="letter-spacing: 0.5px;">Ocupación Mesas</span>
+                        <span class="text-uppercase fw-bold text-muted small" style="letter-spacing: 0.5px;">Ocupación</span>
 
-                        <span class="badge bg-success text-white fw-bold">{{ ocupacion.mesas_ocupadas }}/{{ ocupacion.total_mesas }} activas</span>
+                        <span class="badge bg-success text-white fw-bold">{{ ocupacion.mesas_ocupadas }}/{{ ocupacion.total_mesas }} mesas</span>
 
                     </div>
 
@@ -335,7 +293,7 @@
 
                     <div class="text-muted small mt-1">
 
-                        Mesas libres: {{ ocupacion.mesas_libres }} • Duración prom: {{ ocupacion.promedio_duracion_ocupacion_minutos|default:"0.0" }} min
+                        {{ ocupacion.mesas_libres }} libres · Promedio {{ ocupacion.promedio_duracion_ocupacion_minutos|default:"0.0" }} min
 
                     </div>
 
@@ -349,66 +307,38 @@
 
 
 
-        {% include 'ventas/impresion/desglose_propinas.html' with resumen=ventas pagado=ventas.total_recaudado redondeo=ventas.total_redondeo_ley only %}
         </div><!-- fin #contenedorDashboardKPIs -->
 
 
 
         <!-- GRÁFICO MIXTO: DIAGRAMA DE BARRAS CON LÍNEA -->
 
-        <div class="chart-card mb-4">
-
-            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-
+        <section class="chart-card mb-4" aria-labelledby="chartTitulo">
+            <div class="dashboard-chart-header">
                 <div>
-
-                    <h3 class="h4 fw-bold mb-0" style="color: var(--safari-cafe-deep); font-family: 'Oswald', sans-serif;">
-
-                        <i class="bi bi-bar-chart-fill text-danger me-2"></i>
-
-                        <span id="chartTitulo">EVOLUCIÓN MENSUAL HISTÓRICA: VENTAS TOTALES Y COMPARATIVA DE GANANCIAS (15 MESES)</span>
-
-                    </h3>
-
-                    <small class="text-muted" id="chartSubtitulo">
-
-                        Barras: Ventas Totales ($ CLP) • Línea: Ganancia Neta Registrada ($ CLP)
-
-                    </small>
-
+                    <h3 class="h4 fw-bold mb-1" id="chartTitulo">Evolución mensual de ventas</h3>
+                    <small class="text-muted" id="chartSubtitulo">Historial de los últimos 15 meses · Montos en CLP</small>
                 </div>
-
-                <div class="d-flex align-items-center gap-2">
-
-                    <span class="badge" style="background-color: rgba(198, 40, 40, 0.15); color: var(--safari-red); border: 1px solid var(--safari-red);">
-
-                        ■ Barras: Ventas Brutas
-
-                    </span>
-
-                    <span class="badge" style="background-color: rgba(245, 158, 11, 0.15); color: #b45309; border: 1px solid #f59e0b;">
-
-                        ● Línea: Ganancia Real
-
-                    </span>
-
+                <div class="timeframe-selector" role="group" aria-label="Intervalo del gráfico de ventas">
+                    <button type="button" class="btn-timeframe" id="btnHora" aria-controls="mixedChart" data-timeframe="hora" aria-pressed="false">
+                        <i class="bi bi-clock me-1"></i> Por hora
+                    </button>
+                    <button type="button" class="btn-timeframe" id="btnDia" aria-controls="mixedChart" data-timeframe="dia" aria-pressed="false">
+                        <i class="bi bi-calendar-date me-1"></i> Por día
+                    </button>
+                    <button type="button" class="btn-timeframe active" id="btnMes" aria-controls="mixedChart" data-timeframe="mes" aria-pressed="true">
+                        <i class="bi bi-calendar-range me-1"></i> Por mes
+                    </button>
                 </div>
-
             </div>
-
-
-
-            <!-- Canvas del Gráfico -->
-
-            <div style="position: relative; height: 380px; width: 100%;">
-
-                <canvas id="mixedChart"></canvas>
-
+            <div class="dashboard-chart-area">
+                <canvas id="mixedChart" aria-labelledby="chartTitulo" aria-describedby="chartSubtitulo"></canvas>
             </div>
+        </section>
 
+        <div id="resumenPropinasDashboard">
+        {% include 'ventas/impresion/desglose_propinas.html' with resumen=ventas pagado=ventas.total_recaudado redondeo=ventas.total_redondeo_ley only %}
         </div>
-
-
 
         <!-- TABLA HISTÓRICA DETALLADA DE LOS 15 MESES ALMACENADOS -->
 
@@ -924,11 +854,34 @@
 
                                 <label for="inputFechaDia" class="form-label small fw-bold text-dark mb-1">
 
-                                    Seleccionar Día (Fecha histórica / personalizada):
+                                    Fecha del reporte
 
                                 </label>
 
                                 <input type="date" class="form-control rounded-3" id="inputFechaDia" name="fecha" min="2024-01-01" max="{{ hoy_iso }}" value="{{ hoy_iso }}">
+                                <div id="fechaReporte" hidden>
+                                    <button type="button" id="abrirFechaReporte" class="btn w-100 d-flex align-items-center gap-2" aria-expanded="false" aria-controls="calendarioReporte">
+                                        <i class="bi bi-calendar3" aria-hidden="true"></i>
+                                        <span class="fw-bold"></span>
+                                        <i class="bi bi-chevron-down ms-auto" aria-hidden="true"></i>
+                                    </button>
+                                    <div id="calendarioReporte" hidden>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <button type="button" id="mesAnteriorReporte" class="btn btn-outline-secondary" aria-label="Mes anterior">‹</button>
+                                            <label for="mesCalendarioReporte" class="visually-hidden">Mes y año</label>
+                                            <select id="mesCalendarioReporte" class="form-select fw-bold"></select>
+                                            <button type="button" id="mesSiguienteReporte" class="btn btn-outline-secondary" aria-label="Mes siguiente">›</button>
+                                        </div>
+                                        <div class="dias-reporte" aria-hidden="true">
+                                            <span>Lu</span><span>Ma</span><span>Mi</span><span>Ju</span><span>Vi</span><span>Sá</span><span>Do</span>
+                                        </div>
+                                        <div class="dias-reporte" id="diasReporte" role="group" aria-label="Días del mes"></div>
+                                        <div class="d-flex justify-content-between border-top pt-2 mt-2">
+                                            <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-3" id="hoyReporte">Hoy</button>
+                                            <button type="button" class="btn btn-sm btn-light rounded-pill px-3" id="cerrarFechaReporte">Cerrar</button>
+                                        </div>
+                                    </div>
+                                </div>
 
                             </div>
 
@@ -1126,7 +1079,7 @@
 
     <!-- Lógica del Diagrama Mixto (Barras + Línea) en Chart.js -->
 
-    <script src="{% static 'js/administrador/dashboard.js' %}"></script>
+    <script src="{% static 'js/administrador/dashboard.js' %}?v=3.4"></script>
 
     <script src="{% static 'js/global/seguridad_sesion.js' %}"></script>
 

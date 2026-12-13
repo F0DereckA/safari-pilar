@@ -907,6 +907,10 @@ dialog.safari-cookie-dialog::backdrop {
     color: #38bdf8 !important;
 }
 
+.btn.btn-fondo-blanco {
+    --bs-btn-bg: #fff;
+}
+
 .btn-outline-warning {
     --bs-btn-color: #78350f;
     --bs-btn-border-color: #b45309;

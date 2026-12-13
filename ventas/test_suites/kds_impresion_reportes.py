@@ -740,6 +740,121 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
         self.assertNotEqual(e1.id, e2.id)
         self.assertEqual(e2.pedido, ped_r2)
 
+    def test_ciclo_cinco_roles_apertura_venta_mixta_arqueo_y_reapertura(self):
+        from django.test import Client
+
+        barra_user = User.objects.create_user(username='barra_ciclo_operativo')
+        PerfilEmpleado.objects.create(usuario=barra_user, punto_venta_actual=self.pv_central,
+                                      rol='BARRA', activo=True, debe_cambiar_clave=False)
+
+        def sesion(usuario):
+            cliente = Client()
+            cliente.force_login(usuario)
+            return cliente
+
+        admin = sesion(self.admin_user)
+        caja = sesion(self.cajero_user)
+        salon = sesion(self.mesero_user)
+        cocina = sesion(self.cocinero_user)
+        barra = sesion(barra_user)
+        ajax = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
+        self.assertRedirects(caja.get(reverse('crear_ticket')), reverse('vendedor'))
+        self.assertRedirects(caja.post(reverse('abrir_jornada'), {'monto_apertura': 10000}), reverse('vendedor'))
+        turno = Caja.objects.get(cajero=self.cajero_user, estado='ABIERTA')
+        jornada = turno.jornada
+        self.assertEqual(turno.monto_apertura, 10000)
+        self.assertContains(caja.get(reverse('vendedor')), reverse('crear_ticket'))
+        self.assertContains(admin.get(reverse('administrador')), reverse('cerrar_jornada'))
+        rechazo = admin.post(reverse('cerrar_jornada'), {'jornada_id': jornada.pk}, **ajax)
+        self.assertEqual(rechazo.status_code, 400)
+        self.assertFalse(rechazo.json()['ok'])
+
+        pedido = salon.post(reverse('mesero'), {
+            'accion': 'enviar_comanda', 'local_id': self.pv_central.pk, 'mesa_id': self.mesa_m1.pk,
+            'items_json': json.dumps([{'id': p.pk, 'cantidad': 1} for p in (self.prod_cocina, self.prod_barra)]),
+        }, **ajax)
+        self.assertEqual(pedido.status_code, 200)
+        orden = Pedido.objects.get(pk=pedido.json()['pedido_id'])
+        self.assertEqual(orden.venta.caja_id, turno.pk)
+        self.assertEqual(orden.venta.total, 11700)
+        for cliente, estacion in ((cocina, 'COCINA'), (barra, 'BARRA')):
+            self.assertContains(cliente.get(reverse(estacion.lower())), f'name="pedido_id" value="{orden.pk}"')
+            for estado in ('EN_PREPARACION', 'LISTO'):
+                cambio = cliente.post(reverse('cambiar_estado_pedido'), {
+                    'pedido_id': orden.pk, 'estacion': estacion, 'nuevo_estado': estado,
+                }, **ajax)
+                self.assertEqual(cambio.status_code, 200)
+                orden.refresh_from_db()
+                self.assertEqual(getattr(orden, 'estado_' + estacion.lower()), estado)
+        self.assertEqual(orden.estado, 'LISTO')
+        entrega = salon.post(reverse('cambiar_estado_pedido'), {
+            'pedido_id': orden.pk, 'nuevo_estado': 'ENTREGADO',
+        }, **ajax)
+        self.assertEqual(entrega.status_code, 200)
+        orden.refresh_from_db()
+        self.assertEqual(orden.estado, 'ENTREGADO')
+        pago = caja.post(reverse('vendedor'), {
+            'accion': 'cobrar_cuenta_mesa', 'mesa_id': self.mesa_m1.pk, 'metodo_pago': 'EFECTIVO',
+            'porcentaje_propina': 10, 'monto_pago': 13000,
+        }, **ajax)
+        self.assertEqual(pago.status_code, 200)
+        venta = Venta.objects.get(pk=orden.venta_id)
+        self.assertEqual((venta.estado, venta.propina, venta.total), ('PAGADA', 1170, 12870))
+        self.mesa_m1.refresh_from_db()
+        self.assertEqual(self.mesa_m1.estado, 'HABILITADA')
+        duplicado = caja.post(reverse('vendedor'), {
+            'accion': 'cobrar_cuenta_mesa', 'mesa_id': self.mesa_m1.pk, 'metodo_pago': 'EFECTIVO',
+        }, **ajax)
+        self.assertEqual(duplicado.status_code, 400)
+        self.assertEqual(Venta.objects.filter(caja=turno, estado='PAGADA').count(), 1)
+        comprobante = venta.tickets_asociados.get(tipo_destino='COMPROBANTE')
+        self.assertContains(caja.get(reverse('vendedor')), reverse('ver_imprimir_ticket_digital', args=[comprobante.pk]))
+        self.assertContains(admin.get(reverse('administrador_local', args=[self.pv_central.pk])), '$12.870')
+
+        directa = caja.post(reverse('crear_ticket'), {
+            'items_json': json.dumps([{'id': self.prod_barra.pk, 'cantidad': 1}]),
+            'metodo_pago': 'DEBITO',
+        }, **ajax)
+        self.assertEqual(directa.status_code, 200)
+        self.assertEqual(directa.json()['total'], 3200)
+        retiro = Pedido.objects.get(pk=directa.json()['pedido_id'])
+        for cliente, estado in ((barra, 'EN_PREPARACION'), (barra, 'LISTO'), (caja, 'ENTREGADO')):
+            respuesta = cliente.post(reverse('cambiar_estado_pedido'), {
+                'pedido_id': retiro.pk, 'nuevo_estado': estado, 'estacion': 'BARRA',
+            }, **ajax)
+            self.assertEqual(respuesta.status_code, 200)
+            retiro.refresh_from_db()
+            self.assertEqual(retiro.estado, estado)
+        reporte = admin.get(reverse('exportar_reporte_ventas'), {
+            'tipo_rango': 'dia', 'local_id': self.pv_central.pk, 'formato': 'pdf',
+        }).context['datos']
+        self.assertEqual((reporte['total_consumo'], reporte['total_propinas'], reporte['total_ventas']),
+                         (14900, 1170, 16070))
+        self.assertRedirects(caja.post(reverse('cerrar_caja'), {
+            'caja_id': turno.pk, 'billetes_20000': 1, 'billetes_2000': 1, 'monedas_500': 1,
+            'monedas_100': 3, 'monedas_50': 1, 'monedas_10': 2,
+        }), reverse('vendedor'))
+        turno.refresh_from_db()
+        self.assertEqual((turno.estado, turno.estado_cuadre, turno.monto_cierre), ('CERRADA', 'CUADRADA', 22870))
+        monitor = caja.get(reverse('vendedor'))
+        self.assertNotContains(monitor, 'data-bs-target="#modalAbrirCaja"')
+        cierre = admin.post(reverse('cerrar_jornada'), {'jornada_id': jornada.pk}, **ajax)
+        self.assertTrue(cierre.json()['ok'])
+        jornada.refresh_from_db()
+        self.assertEqual(jornada.estado, 'CERRADA')
+        self.assertEqual(caja.post(reverse('crear_ticket'), {}, **ajax).status_code, 400)
+        self.assertContains(admin.get(reverse('administrador')), 'Abrir otra jornada')
+        sin_local = admin.get(reverse('administrador_pos'))
+        self.assertContains(sin_local, 'Sin local asignado')
+        self.assertNotContains(sin_local, 'data-bs-target="#modalAbrirJornada"')
+        self.assertFalse(sin_local.context['ventas_recientes'])
+        PerfilEmpleado.objects.filter(usuario=self.admin_user).update(punto_venta_actual=self.pv_central)
+        admin.post(reverse('abrir_jornada'), {'monto_apertura': 0})
+        nueva = Caja.objects.get(cajero=self.admin_user, estado='ABIERTA')
+        self.assertNotEqual(nueva.jornada_id, jornada.pk)
+        self.assertEqual(admin.get(reverse('crear_ticket')).status_code, 200)
+        self.assertEqual(Venta.objects.filter(caja=turno, estado='PAGADA').count(), 2)
+
     def test_flujo_integral_cajero_mesero_cocina_y_barra(self):
         # 1. Cajero abre jornada y caja
         self.abrir_jornada_y_caja(self.pv_central, self.cajero_user, self.admin_user, fondo=40000)

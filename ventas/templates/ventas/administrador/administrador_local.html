@@ -36,7 +36,7 @@
             <div class="d-flex align-items-center gap-2">
                 <span class="text-muted fw-bold small text-uppercase">Cambiar de Local:</span>
                 {% for l in locales %}
-                <a href="{% url 'administrador_local' l.id %}" class="btn btn-sm rounded-pill fw-bold px-3 {% if l.id == local.id %}btn-danger{% else %}btn-outline-secondary bg-white{% endif %}">
+                <a href="{% url 'administrador_local' l.id %}" class="btn btn-sm rounded-pill fw-bold px-3 {% if l.id == local.id %}btn-danger{% else %}btn-outline-secondary btn-cambiar-local{% endif %}">
                     <i class="bi {{ l.icono }} me-1"></i> Local #{{ l.id }}: {{ l.nombre }}
                 </a>
                 {% endfor %}

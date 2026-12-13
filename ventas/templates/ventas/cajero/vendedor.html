@@ -44,7 +44,7 @@
                         <span class="fw-bold text-dark" style="font-size: 0.9rem;">
                             <i class="bi bi-person-badge text-warning-emphasis me-1" aria-hidden="true"></i> Cajero: <strong>{{ request.user.get_full_name|default:request.user.username }}</strong>
                         </span>
-                        <small class="text-muted">{{ punto_venta.nombre|default:"Restaurante Central Safari" }}</small>
+                        <small class="text-muted">{{ punto_venta.nombre|default:"Sin local asignado" }}</small>
                     </div>
 
                     <span id="badgeCajaHeaderVendedor">
@@ -110,7 +110,16 @@
         <a class="btn btn-outline-dark rounded-pill mb-3" href="{% url 'administrador' %}">Volver a administración</a>
         {% endif %}
         <div id="estadoOperativoJornadaBox">
-        {% if not jornada_activa %}
+        {% if not punto_venta %}
+        <div class="alert alert-warning rounded-4" role="alert">
+            <h2 class="h5">Sin local asignado</h2>
+            {% if ruta_monitor_pos == 'administrador_pos' %}
+            Asigna un local a tu perfil en <a class="alert-link" href="{% url 'administrador_trabajadores' %}">Trabajadores</a> antes de abrir la caja.
+            {% else %}
+            Solicita al administrador que te asigne un local antes de abrir la caja.
+            {% endif %}
+        </div>
+        {% elif not jornada_activa %}
         <!-- Caso 1: Sin Jornada Abierta  -->
         <div class="card border-0 rounded-4 shadow-sm mb-4 overflow-hidden" style="border-left: 6px solid #dc2626 !important; background-color: #fff;">
             <div class="card-body p-4">
@@ -153,7 +162,7 @@
                         </p>
                     </div>
                     <div class="col-lg-4 text-lg-end mt-3 mt-lg-0">
-                        <button type="button" class="btn btn-warning text-dark fw-bold rounded-pill px-4 py-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalAbrirCaja" {% if caja_cerrada_jornada %}disabled aria-disabled="true"{% endif %}>
+                        <button type="button" class="btn btn-warning text-dark fw-bold rounded-pill px-4 py-2 shadow-sm" {% if caja_cerrada_jornada %}disabled aria-disabled="true"{% else %}data-bs-toggle="modal" data-bs-target="#modalAbrirCaja"{% endif %}>
                             <i class="bi bi-cash-coin me-2"></i> Abrir Mi Caja Individual
                         </button>
                     </div>
@@ -208,7 +217,7 @@
                     <i class="bi bi-plus-circle-fill me-2 fs-5"></i> Crear Nuevo Ticket
                 </a>
                 {% else %}
-                <button type="button" class="btn-crear-ticket" style="opacity: 0.85;" data-bs-toggle="modal" data-bs-target="{% if not jornada_activa %}#modalAbrirJornada{% else %}#modalAbrirCaja{% endif %}">
+                <button type="button" class="btn-crear-ticket" style="opacity: 0.85;" {% if caja_cerrada_jornada or not punto_venta %}disabled aria-disabled="true"{% else %}data-bs-toggle="modal" data-bs-target="{% if not jornada_activa %}#modalAbrirJornada{% else %}#modalAbrirCaja{% endif %}"{% endif %}>
                     <i class="bi bi-lock-fill me-2 fs-5"></i> Crear Nuevo Ticket (Requiere Caja)
                 </button>
                 {% endif %}
@@ -334,7 +343,7 @@
                                     <i class="bi bi-cart-plus-fill me-1" aria-hidden="true"></i>Tomar Pedido
                                 </a>
                                 {% else %}
-                                <button type="button" class="btn btn-sm btn-outline-secondary fw-bold py-1" data-bs-toggle="modal" data-bs-target="{% if not jornada_activa %}#modalAbrirJornada{% else %}#modalAbrirCaja{% endif %}" aria-label="Requiere Caja Abierta para atender {{ m.identificador }}">
+                                <button type="button" class="btn btn-sm btn-outline-secondary fw-bold py-1" {% if caja_cerrada_jornada or not punto_venta %}disabled aria-disabled="true"{% else %}data-bs-toggle="modal" data-bs-target="{% if not jornada_activa %}#modalAbrirJornada{% else %}#modalAbrirCaja{% endif %}"{% endif %} aria-label="Requiere Caja Abierta para atender {{ m.identificador }}">
                                     <i class="bi bi-lock-fill me-1" aria-hidden="true"></i>Requiere Caja Abierta
                                 </button>
                                 {% endif %}
@@ -431,7 +440,7 @@
                         <i class="bi bi-plus-lg me-1"></i> Crear Nuevo Ticket Ahora
                     </a>
                     {% else %}
-                    <button type="button" class="btn btn-outline-secondary fw-bold px-4 rounded-pill" data-bs-toggle="modal" data-bs-target="{% if not jornada_activa %}#modalAbrirJornada{% else %}#modalAbrirCaja{% endif %}">
+                    <button type="button" class="btn btn-outline-secondary fw-bold px-4 rounded-pill" {% if caja_cerrada_jornada or not punto_venta %}disabled aria-disabled="true"{% else %}data-bs-toggle="modal" data-bs-target="{% if not jornada_activa %}#modalAbrirJornada{% else %}#modalAbrirCaja{% endif %}"{% endif %}>
                         <i class="bi bi-lock-fill me-1" aria-hidden="true"></i> Crear Nuevo Ticket (Requiere Caja)
                     </button>
                     {% endif %}

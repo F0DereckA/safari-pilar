@@ -2,6 +2,12 @@
    Administrador: Vista Detallada de Punto de Venta (Local) - Parque Safari
    ========================================================================== */
 
+.btn-outline-secondary.btn-cambiar-local {
+    --bs-btn-bg: #fff;
+    --bs-btn-hover-bg: #495057;
+    --bs-btn-hover-color: #fff;
+}
+
 .btn-safari-header {
     transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
 }
@@ -19,4 +25,73 @@
 .btn-safari-header:hover i,
 .btn-safari-header:focus i {
     transform: scale(1.15);
+}
+
+/* La comanda abierta debe paginar como documento, sin el panel ni la capa modal. */
+@page comanda {
+    margin: 0;
+}
+
+@media print {
+    body:has(#modalDetalleTicket.show) {
+        page: comanda;
+        display: block !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        background: white !important;
+    }
+
+    body:has(#modalDetalleTicket.show) > :not(main),
+    main:has(> #modalDetalleTicket.show) > :not(#modalDetalleTicket),
+    #modalDetalleTicket .modal-footer,
+    #modalDetalleTicket .btn-close,
+    #modalDetalleTicket .bi {
+        display: none !important;
+    }
+
+    body:has(#modalDetalleTicket.show) > main {
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    #modalDetalleTicket.show,
+    #modalDetalleTicket .modal-dialog,
+    #modalDetalleTicket .modal-content,
+    #modalDetalleTicket .table-responsive {
+        position: static !important;
+        display: block !important;
+        height: auto !important;
+        min-height: 0;
+        overflow: visible !important;
+        transform: none !important;
+        box-shadow: none !important;
+        opacity: 1 !important;
+    }
+
+    #modalDetalleTicket.show {
+        padding: 10mm 4% !important;
+    }
+
+    #modalDetalleTicket .modal-dialog {
+        max-width: 170mm;
+        margin: 0 auto;
+    }
+
+    #modalDetalleTicket .modal-content,
+    #modalDetalleTicket .modal-header,
+    #modalDetalleTicket .badge {
+        background: white !important;
+    }
+
+    #modalDetalleTicket .modal-content * {
+        color: black !important;
+        text-shadow: none !important;
+    }
+
+    #modalDetalleTicket .modal-header,
+    #modalDetalleTicket tr,
+    #modalDetalleTicket .modal-body > :not(.table-responsive) {
+        break-inside: avoid;
+    }
 }
