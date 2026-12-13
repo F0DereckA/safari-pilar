@@ -191,7 +191,7 @@
                                 <code class="fw-bold text-dark font-monospace">{{ ev.id_ref }}</code>
                                 {% if ev.ticket_id %}
                                 <div class="mt-1">
-                                    <a href="{% url 'ver_imprimir_ticket_digital' ev.ticket_id %}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-dark rounded-pill px-2 py-0 fw-bold" title="Ver o imprimir ticket digital">
+                                    <a href="{% url 'ver_imprimir_ticket_digital' ev.ticket_id %}" class="btn btn-sm btn-outline-dark rounded-pill px-2 py-0 fw-bold" title="Ver o imprimir ticket digital">
                                         <i class="bi bi-printer me-1" aria-hidden="true"></i>Ticket
                                     </a>
                                 </div>

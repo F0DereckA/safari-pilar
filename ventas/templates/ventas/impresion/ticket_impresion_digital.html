@@ -24,7 +24,7 @@
         <!-- Barra de Controles de Impresión (Oculta al imprimir) -->
         <div class="no-print mb-3">
             <div class="d-flex align-items-center justify-content-between mb-2">
-                <button type="button" data-safari-action="back" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-bold">
+                <button type="button" data-safari-action="back" data-fallback-url="{% url 'index' %}" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-bold">
                     <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Volver
                 </button>
                 <span class="badge {% if ticket.tipo_destino == 'COCINA' %}bg-danger{% elif ticket.tipo_destino == 'BARRA' %}bg-primary{% else %}bg-success{% endif %} ticket-destination-badge px-3 py-2 rounded-pill">

@@ -7,7 +7,15 @@ document.addEventListener('DOMContentLoaded', function() {
 
     document.querySelectorAll('[data-safari-action="back"]').forEach(function(btn) {
         btn.addEventListener('click', function() {
-            window.history.back();
+            const fallbackUrl = btn.dataset.fallbackUrl || '/';
+            const sameOriginReferrer = Boolean(
+                document.referrer && document.referrer.startsWith(window.location.origin)
+            );
+            if (window.history.length > 1 && sameOriginReferrer) {
+                window.history.back();
+            } else {
+                window.location.href = fallbackUrl;
+            }
         });
     });
 

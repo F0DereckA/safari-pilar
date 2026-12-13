@@ -10,6 +10,7 @@ urlpatterns = [
     path('qr-acceso/', views.qr_acceso_view, name='qr_acceso'),
     path('login/', views.login_view, name='login'),
     path('logout/', views.logout_view, name='logout'),
+    path('administrador/pos/', views.administrador_pos, name='administrador_pos'),
     path('vendedor/', views.vendedor, name='vendedor'),
     path('api/vendedor/desbloquear-pin/', views.api_desbloquear_pin_pos, name='api_desbloquear_pin_pos'),
     path('vendedor/abrir-jornada/', views.abrir_jornada, name='abrir_jornada'),

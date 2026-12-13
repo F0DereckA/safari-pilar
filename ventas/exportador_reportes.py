@@ -12,6 +12,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 import docx
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
@@ -310,7 +312,14 @@ def generar_excel_ventas(datos):
     wb = Workbook()
     ws = wb.active
     ws.title = "Reporte de Ventas"
-    ws.views.sheetView[0].showGridLines = True
+    ws.views.sheetView[0].showGridLines = False
+    ws.freeze_panes = "A13"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.print_title_rows = "11:12"
+    ws.oddFooter.right.text = "Safari Pilar   |   &P / &N"
 
     # Paleta Safari
     safari_red = "8B0000"
@@ -366,6 +375,11 @@ def generar_excel_ventas(datos):
         ws[f"E{row}"].font = font_bold
         ws[f"B{row}"].font = font_normal
         ws[f"F{row}"].font = font_normal
+
+    for rango in ("B4:D4", "B5:D5", "B6:G6", "F4:G4", "F5:G5"):
+        ws.merge_cells(rango)
+    for indice in range(4, 7):
+        ws.row_dimensions[indice].height = 21
 
     # 3. TARJETAS KPI
     kpis = [
@@ -498,7 +512,17 @@ def generar_excel_ventas(datos):
             val_str = str(cell.value or '')
             if len(val_str) > max_len and not cell.coordinate in ws.merged_cells:
                 max_len = len(val_str)
-        ws.column_dimensions[col_letter].width = max(max_len + 4, 13)
+        ws.column_dimensions[col_letter].width = max(max_len + 4, 18)
+
+    for idx, height in {1: 20, 2: 20, 7: 22, 8: 30, 11: 24, 12: 24, start_row: 25}.items():
+        ws.row_dimensions[idx].height = height
+    banda = PatternFill("solid", fgColor="F1F5F9")
+    for fila in ws.iter_rows(min_row=13, max_row=start_row - 1):
+        ws.row_dimensions[fila[0].row].height = 20
+        for celda in fila:
+            if celda.row % 2:
+                celda.fill = banda
+            celda.alignment = Alignment(vertical="center", horizontal="right" if celda.data_type == "n" else "left", indent=1)
 
     out = io.BytesIO()
     wb.save(out)
@@ -645,6 +669,31 @@ def generar_word_ventas(datos):
     c2.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
 
     out = io.BytesIO()
+    for parrafo in doc.paragraphs:
+        if parrafo.text.strip():
+            parrafo.paragraph_format.keep_with_next = True
+    for tabla in (t_meta, t_pagos, t_det):
+        tabla.alignment = WD_TABLE_ALIGNMENT.CENTER
+        if tabla is not t_meta:
+            tabla.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+        for i, fila in enumerate(tabla.rows):
+            fila._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+            for j, celda in enumerate(fila.cells):
+                destacado = (j == 0 if tabla is t_meta else i == 0)
+                fondo = OxmlElement("w:shd")
+                fondo.set(qn("w:fill"), "782332" if destacado else ("F1F5F9" if i % 2 else "FFFFFF"))
+                celda._tc.get_or_add_tcPr().append(fondo)
+                par = celda.paragraphs[0]
+                par.paragraph_format.space_before = Pt(4)
+                par.paragraph_format.space_after = Pt(4)
+                if tabla is t_det and len(fila.cells) == 4 and j < 3:
+                    par.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                elif j:
+                    par.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                for run in par.runs:
+                    run.font.size = Pt(9)
+                    if destacado:
+                        run.font.color.rgb = RGBColor(255, 255, 255)
     doc.save(out)
     out.seek(0)
     return out

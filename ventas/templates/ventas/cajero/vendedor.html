@@ -30,7 +30,7 @@
             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
                 
                 <!-- Logo como botón de regreso al Inicio de Caja / Ventas -->
-                <a href="{% url 'vendedor' %}" class="logo-link" title="Inicio de Caja">
+                <a href="{% url ruta_monitor_pos %}" class="logo-link" title="Inicio de Caja">
                     <img src="{% static 'img/global/logo_parque_safari.png' %}" alt="Logo Parque Safari" class="logo-img">
                     <div>
                         <h1 class="brand-text-main">Venta Safari</h1>
@@ -106,6 +106,9 @@
         {% endif %}
 
         <!-- ESTADO OPERATIVO DE JORNADA  -->
+        {% if request.user.perfil.rol == 'ADMINISTRADOR' or request.user.is_superuser %}
+        <a class="btn btn-outline-dark rounded-pill mb-3" href="{% url 'administrador' %}">Volver a administración</a>
+        {% endif %}
         <div id="estadoOperativoJornadaBox">
         {% if not jornada_activa %}
         <!-- Caso 1: Sin Jornada Abierta  -->
@@ -505,7 +508,7 @@
                             <td class="text-end">
                                 {% with ticket_imp=v.tickets_asociados.first %}
                                 {% if ticket_imp %}
-                                <a href="{% url 'ver_imprimir_ticket_digital' ticket_imp.id %}" class="btn btn-sm btn-outline-dark rounded-pill px-3 me-1" target="_blank" rel="noopener noreferrer" title="Ver o imprimir ticket digital">
+                                <a href="{% url 'ver_imprimir_ticket_digital' ticket_imp.id %}" class="btn btn-sm btn-outline-dark rounded-pill px-3 me-1" title="Ver o imprimir ticket digital">
                                     <i class="bi bi-printer me-1" aria-hidden="true"></i> Ticket
                                 </a>
                                 {% endif %}
@@ -1052,7 +1055,7 @@
     <script id="vendedorConfigData" type="application/json">
     {
         "urlCambiarEstadoPedido": "{% url 'cambiar_estado_pedido' %}",
-        "urlVendedor": "{% url 'vendedor' %}",
+        "urlVendedor": "{% url ruta_monitor_pos %}",
         "urlDesbloquearPin": "{% url 'api_desbloquear_pin_pos' %}",
         "cajaActiva": {% if caja_activa %}true{% else %}false{% endif %},
         "posBloqueado": {% if pos_bloqueado %}true{% else %}false{% endif %},

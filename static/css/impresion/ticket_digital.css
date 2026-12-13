@@ -42,7 +42,8 @@ body {
     font-size: 0.95rem;
     line-height: 1.35;
     white-space: pre-wrap;
-    word-break: break-all;
+    overflow-wrap: anywhere;
+    overflow: visible;
     color: #0f172a;
     margin: 0;
     user-select: text;
@@ -63,7 +64,16 @@ body {
 }
 
 /* Estilos de Impresión Térmica Directa (RF09.3) */
+@media (max-width: 480px) {
+    body { padding: 1rem .5rem; }
+    .thermal-ticket-card { padding: 1.25rem .5rem; }
+    .ticket-paper-content { font-size: min(.95rem, 3.4vw); }
+}
 @media print {
+    @page { margin: 0; }
+    body { min-height: auto; }
+    .ticket-wrapper { width: min(100%, 80mm); }
+    .thermal-ticket-card { margin: 3mm; container-type: inline-size; }
     body {
         background: #ffffff !important;
         padding: 0 !important;
@@ -87,7 +97,8 @@ body {
         display: none !important;
     }
     .ticket-paper-content {
-        font-size: 11pt !important;
+        font-size: 8pt;
+        font-size: min(10pt, 3.45cqw) !important;
         line-height: 1.25 !important;
         color: #000000 !important;
     }

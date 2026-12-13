@@ -527,20 +527,20 @@ def requiere_rol(roles_permitidos):
 
                 return redirect(RUTA_INICIO_POR_ROL.get(rol, 'index'))
 
-            if rol == 'CAJERO' and request.session.get('_safari_pos_bloqueado'):
+            if rol in ('CAJERO', 'ADMINISTRADOR') and request.session.get('_safari_pos_bloqueado'):
                 ruta_nombre = getattr(getattr(request, 'resolver_match', None), 'url_name', '') or ''
                 path_low = (request.path or '').lower().rstrip('/')
                 permitida_bloqueado = (
                     ruta_nombre in ('api_desbloquear_pin_pos', 'api_sincronizacion_estado')
                     or path_low in ('/api/vendedor/desbloquear-pin', '/api/sincronizacion/estado')
-                    or ((ruta_nombre == 'vendedor' or path_low == '/vendedor') and request.method == 'GET')
+                    or ((ruta_nombre in ('vendedor', 'administrador_pos') or path_low == '/vendedor') and request.method == 'GET')
                 )
                 if not permitida_bloqueado:
                     msg_bloq = "Terminal bloqueado por PIN de seguridad. Desbloquéalo en Monitor de Caja para operar."
                     if es_api:
                         return JsonResponse({'ok': False, 'pos_bloqueado': True, 'error': msg_bloq}, status=403)
                     messages.warning(request, msg_bloq)
-                    return redirect('vendedor')
+                    return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -1402,10 +1402,23 @@ def index(request):
 
 
 
+def _ruta_monitor_pos(request):
+    return 'administrador_pos' if obtener_rol_usuario(request.user) == 'ADMINISTRADOR' else 'vendedor'
+
+
 @never_cache
 @requiere_rol(['CAJERO'])
-
 def vendedor(request):
+    return _monitor_pos(request)
+
+
+@never_cache
+@requiere_rol(['ADMINISTRADOR'])
+def administrador_pos(request):
+    return _monitor_pos(request)
+
+
+def _monitor_pos(request):
 
     """
 
@@ -1489,9 +1502,9 @@ def vendedor(request):
 
                 messages.error(request, "No tienes un Punto de Venta asignado.")
 
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
-            return _responder_operacion_mesa(request, accion, mesa_id, local_operativo, 'vendedor', caja_activa, desde_caja=True)
+            return _responder_operacion_mesa(request, accion, mesa_id, local_operativo, _ruta_monitor_pos(request), caja_activa, desde_caja=True)
 
     ahora_dt = timezone.localtime()
 
@@ -1805,6 +1818,7 @@ def vendedor(request):
 
     }
 
+    context['ruta_monitor_pos'] = _ruta_monitor_pos(request)
     return render(request, 'ventas/cajero/vendedor.html', context)
 
 
@@ -1880,7 +1894,7 @@ def api_desbloquear_pin_pos(request):
     return JsonResponse({'ok': False, 'error': 'Ingresa tu PIN operativo o contraseña de turno.'}, status=400)
 
 
-@requiere_rol(['CAJERO'])
+@requiere_rol(['CAJERO', 'ADMINISTRADOR'])
 
 def abrir_jornada(request):
 
@@ -1900,7 +1914,7 @@ def abrir_jornada(request):
 
             messages.error(request, "No tienes un Punto de Venta asignado a tu perfil. Solicita al Administrador que te asigne un puesto de trabajo antes de abrir la jornada y la caja.")
 
-            return redirect('vendedor')
+            return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -1914,7 +1928,7 @@ def abrir_jornada(request):
 
                 messages.info(request, f"Ya existe una jornada operativa abierta hoy (Jornada #{jornada_activa.id}). Te incorporas a ella.")
 
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2044,17 +2058,17 @@ def abrir_jornada(request):
 
         messages.success(request, f"¡Jornada #{nueva_jornada.id} abierta con éxito! Tu {nueva_caja.nombre} quedó habilitada{fondo_txt}.{contingencia_msg}")
 
-        return redirect('vendedor')
+        return redirect(_ruta_monitor_pos(request))
 
 
 
-    return redirect('vendedor')
+    return redirect(_ruta_monitor_pos(request))
 
 
 
 
 
-@requiere_rol(['CAJERO'])
+@requiere_rol(['CAJERO', 'ADMINISTRADOR'])
 
 def abrir_caja(request):
 
@@ -2074,7 +2088,7 @@ def abrir_caja(request):
 
             messages.error(request, "No tienes un Punto de Venta asignado a tu perfil. Solicita al Administrador que te asigne un puesto de trabajo antes de abrir la caja.")
 
-            return redirect('vendedor')
+            return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2090,7 +2104,7 @@ def abrir_caja(request):
 
                 messages.error(request, "No existe una jornada abierta para el día de hoy. Debe realizarse la apertura de jornada primero.")
 
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2108,13 +2122,13 @@ def abrir_caja(request):
 
             if caja_existente and caja_existente.estado != 'ABIERTA':
                 messages.warning(request, "No puedes abrir una nueva caja en esta jornada. Solicita al Administrador que revise y valide el cierre anterior. Solo se permite una caja por cajero y jornada.")
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
             if caja_existente:
 
                 messages.info(request, f"Ya tienes una caja activa en esta jornada ({caja_existente.nombre}). Continuando turno.")
 
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2205,11 +2219,11 @@ def abrir_caja(request):
         else:
             messages.warning(request, "No se abrió una nueva caja: el Administrador debe revisar y validar el cierre anterior. Solo se permite una caja por cajero y jornada.")
 
-        return redirect('vendedor')
+        return redirect(_ruta_monitor_pos(request))
 
 
 
-    return redirect('vendedor')
+    return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2236,7 +2250,7 @@ def cerrar_caja(request):
         if (not caja_id or not caja_id.isascii() or not caja_id.isdigit()
                 or len(caja_id) > 19 or not 0 < int(caja_id) <= 9223372036854775807):
             messages.error(request, "Debes indicar una caja válida para realizar el cierre.")
-            return redirect('vendedor')
+            return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2258,7 +2272,7 @@ def cerrar_caja(request):
 
                 messages.error(request, "No tienes permisos para cerrar la caja de otro colaborador.")
 
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2266,7 +2280,7 @@ def cerrar_caja(request):
 
                 messages.warning(request, f"La {caja.nombre} ya se encuentra cerrada.")
 
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2281,13 +2295,13 @@ def cerrar_caja(request):
                 raw = request.POST.get(campo, '').strip() or '0'
                 if not raw.isascii() or not raw.isdigit() or len(raw) > 4:
                     messages.error(request, "Las cantidades del arqueo deben ser enteros entre 0 y 9.999. Revisa el desglose antes de cerrar.")
-                    return redirect('vendedor')
+                    return redirect(_ruta_monitor_pos(request))
                 cantidades[campo] = int(raw)
             for campo, cantidad in cantidades.items():
                 setattr(caja, campo, cantidad)
             if caja.calcular_total_arqueo() > Decimal('99999999.99'):
                 messages.error(request, "El efectivo contado no puede superar $99.999.999. Revisa las cantidades antes de cerrar.")
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
             obs_cierre = limpiar_texto_seguro(request.POST.get('observaciones_cierre', ''), max_length=200)
 
@@ -2383,11 +2397,11 @@ def cerrar_caja(request):
 
             return redirect('administrador')
 
-        return redirect('vendedor')
+        return redirect(_ruta_monitor_pos(request))
 
 
 
-    return redirect('vendedor')
+    return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2524,7 +2538,7 @@ def cerrar_jornada(request):
 
 
 @never_cache
-@requiere_rol(['CAJERO'])
+@requiere_rol(['CAJERO', 'ADMINISTRADOR'])
 
 def crear_ticket(request):
 
@@ -2572,7 +2586,7 @@ def crear_ticket(request):
 
         messages.warning(request, "Debes tener tu jornada del día y caja individual abierta antes de emitir tickets.")
 
-        return redirect('vendedor')
+        return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -2636,7 +2650,7 @@ def crear_ticket(request):
 
                 messages.error(request, "Tu caja individual no se encuentra abierta.")
 
-                return redirect('vendedor')
+                return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -3671,6 +3685,7 @@ def crear_ticket(request):
         "porcentaje_desc_trab_global": float(config_trab_vigente.porcentaje_descuento or 0),
     }
 
+    context['ruta_monitor_pos'] = _ruta_monitor_pos(request)
     return render(request, 'ventas/cajero/vendedor_crear_ticket.html', context)
 
 
@@ -4186,6 +4201,13 @@ def administrador_trabajadores(request):
 
 
         if accion == 'crear':
+            ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+
+            def error_registro(mensaje):
+                if ajax:
+                    return JsonResponse({'ok': False, 'error': mensaje}, status=400)
+                messages.error(request, mensaje)
+                return redirect('administrador_trabajadores')
 
             nombre = limpiar_texto_seguro(request.POST.get('nombre', ''), max_length=100)
 
@@ -4201,9 +4223,7 @@ def administrador_trabajadores(request):
 
             if rol not in roles_validos:
 
-                messages.error(request, "Rol operativo inválido.")
-
-                return redirect('administrador_trabajadores')
+                return error_registro("Rol operativo inválido.")
 
             telefono = limpiar_texto_seguro(request.POST.get('telefono', ''), max_length=20)
 
@@ -4213,9 +4233,7 @@ def administrador_trabajadores(request):
 
             if not nombre or not apellido:
 
-                messages.error(request, "Nombre y apellido válidos son obligatorios (sin etiquetas HTML).")
-
-                return redirect('administrador_trabajadores')
+                return error_registro("Nombre y apellido válidos son obligatorios (sin etiquetas HTML).")
 
 
 
@@ -4236,9 +4254,7 @@ def administrador_trabajadores(request):
 
             if not password:
 
-                messages.error(request, "Debes ingresar una contraseña para el nuevo colaborador.")
-
-                return redirect('administrador_trabajadores')
+                return error_registro("Debes ingresar una contraseña para el nuevo colaborador.")
 
 
 
@@ -4247,8 +4263,7 @@ def administrador_trabajadores(request):
                 user_candidate=User(username=username, first_name=nombre, last_name=apellido, email=email_opcional),
             )
             if msg_error_clave:
-                messages.error(request, msg_error_clave)
-                return redirect('administrador_trabajadores')
+                return error_registro(msg_error_clave)
 
 
 
@@ -4294,6 +4309,8 @@ def administrador_trabajadores(request):
 
             messages.success(request, f"¡Colaborador '{nombre} {apellido}' registrado con éxito con puesto único en: {local_nom}!")
 
+            if ajax:
+                return JsonResponse({'ok': True})
             return redirect('administrador_trabajadores')
 
 

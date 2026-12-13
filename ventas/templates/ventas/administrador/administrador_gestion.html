@@ -318,6 +318,7 @@
                                 <option value="todos">Todos los Estados</option>
                                 <option value="HABILITADA">Libres / Habilitadas</option>
                                 <option value="OCUPADA">Ocupadas</option>
+                                <option value="RESERVADA">Reservadas</option>
                                 <option value="INACTIVA">Inactivas / Mantenimiento</option>
                             </select>
                         </div>
@@ -614,7 +615,7 @@
                         <div class="tab-pane fade {% if tab_activo == 'menus' %}show active{% endif %}" id="pills-menus" role="tabpanel">
                 <div class="card border-0 shadow-sm rounded-4 p-4" style="background-color: #ffffff; border: 1.5px solid var(--safari-cafe-medium) !important;">
                     
-                    <!-- Barra de Búsqueda Reactiva para Menús -->
+                    <p class="alert alert-info">Una carta activa agrega sus productos al local. Al desactivarla, siguen disponibles los asignados directamente o incluidos en otra carta activa. Las campañas se configuran por separado.</p>
                     <div class="row g-3 align-items-center mb-4">
                         <div class="col-lg-5">
                             <div class="input-group">

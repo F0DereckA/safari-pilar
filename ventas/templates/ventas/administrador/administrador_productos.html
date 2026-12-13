@@ -462,7 +462,7 @@
                                         </div>
                                         <div class="col-6">
                                             <label for="editProdPrecio_{{ p.id }}" class="form-label fw-bold small text-muted">Precio Base ($ CLP):</label>
-                                            <input type="number" id="editProdPrecio_{{ p.id }}" name="precio_base" value="{{ p.precio_base|stringformat:'.0f' }}" min="0" max="1000000" step="100" required class="form-control rounded-3">
+                                            <input type="number" id="editProdPrecio_{{ p.id }}" name="precio_base" value="{{ p.precio_base|stringformat:'.0f' }}" min="1" max="1000000" step="1" required class="form-control rounded-3">
                                         </div>
                                     </div>
                                     <div class="mb-3">
@@ -598,7 +598,7 @@
                             </div>
                             <div class="col-6">
                                 <label for="crearProdPrecio" class="form-label fw-bold small text-muted">Precio Base ($ CLP):</label>
-                                <input type="number" id="crearProdPrecio" name="precio_base" placeholder="Ej: 8500" min="0" max="1000000" step="100" required class="form-control rounded-3">
+                                <input type="number" id="crearProdPrecio" name="precio_base" placeholder="Ej: 8500" min="1" max="1000000" step="1" required class="form-control rounded-3">
                             </div>
                         </div>
                         <div class="mb-3">

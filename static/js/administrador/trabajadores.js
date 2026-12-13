@@ -324,6 +324,45 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    const modalCrear = document.getElementById('modalCrearTrabajador');
+    const registro = modalCrear?.querySelector('form');
+    const limpiarAvisoRegistro = () => {
+        const aviso = registro?.querySelector('#errorCrearTrabajador');
+        if (aviso) {
+            aviso.textContent = '';
+            aviso.hidden = true;
+        }
+    };
+    modalCrear?.addEventListener('hidden.bs.modal', limpiarAvisoRegistro);
+    modalCrear?.addEventListener('show.bs.modal', limpiarAvisoRegistro);
+    registro?.addEventListener('submit', async event => {
+        event.preventDefault();
+        const aviso = registro.querySelector('#errorCrearTrabajador');
+        const boton = registro.querySelector('[type="submit"]');
+        if (boton.disabled) return;
+        boton.disabled = true;
+        aviso.hidden = true;
+        try {
+            const respuesta = await fetch(registro.action, {
+                method: 'POST',
+                headers: {'X-Requested-With': 'XMLHttpRequest'},
+                body: new FormData(registro),
+            });
+            if (respuesta.status === 429) throw new Error('Demasiados intentos. Espera un minuto.');
+            const datos = respuesta.headers.get('content-type')?.includes('application/json')
+                ? await respuesta.json() : null;
+            if (!respuesta.ok || !datos?.ok) {
+                throw new Error(datos?.error || 'No se pudo confirmar el registro. Revisa tu sesión.');
+            }
+            window.location.reload();
+        } catch (error) {
+            aviso.textContent = error.message;
+            aviso.hidden = false;
+            aviso.focus();
+            boton.disabled = false;
+        }
+    });
+
     // Preservación de Scroll para formularios estándar (crear, editar, trasladar)
     document.querySelectorAll('form').forEach(f => {
         f.addEventListener('submit', function () {

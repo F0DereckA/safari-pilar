@@ -56,12 +56,15 @@ body {
         padding: 0;
         margin: 0;
         max-width: 100%;
+        padding-block: 12mm;
     }
+    tr { break-inside: avoid; }
+    thead { display: table-header-group; }
     .no-print {
         display: none !important;
     }
     @page {
         size: A4;
-        margin: 1.5cm;
+        margin: 0 14mm;
     }
 }

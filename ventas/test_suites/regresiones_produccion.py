@@ -318,6 +318,55 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
             response = self.client.get(reverse(ruta))
             self.assertEqual(response.content.decode().count('src="/static/js/global/safari_sync.js'), 1)
 
+    def test_admin_pos_nueva_jornada_con_caja_propia(self):
+        self.client.force_login(self.admin_user)
+        self.assertRedirects(self.client.get(reverse('crear_ticket')), reverse('administrador_pos'))
+        self.client.post(reverse('abrir_caja'))
+        self.assertTrue(Caja.objects.filter(jornada=self.jornada, cajero=self.admin_user, estado='ABIERTA').exists())
+        Caja.objects.filter(jornada=self.jornada).update(estado='CERRADA', fecha_hora_cierre=timezone.now())
+        self.client.post(reverse('cerrar_jornada'), {'jornada_id': self.jornada.pk})
+        self.jornada.refresh_from_db()
+        self.assertEqual(self.jornada.estado, 'CERRADA')
+        self.assertContains(self.client.get(reverse('administrador')), 'Abrir otra jornada')
+        self.assertRedirects(self.client.get(reverse('crear_ticket')), reverse('administrador_pos'))
+        self.client.post(reverse('abrir_jornada'))
+        caja = Caja.objects.get(cajero=self.admin_user, estado='ABIERTA')
+        self.assertNotEqual(caja.jornada_id, self.jornada.id)
+        self.assertEqual(self.client.get(reverse('crear_ticket')).status_code, 200)
+
+    def test_admin_venta_por_carta_aplica_solo_mejor_campana(self):
+        self.client.force_login(self.admin_user)
+        self.client.post(reverse('abrir_caja'))
+        self.producto.puntos_venta.clear()
+        carta = Menu.objects.create(nombre='Verano', punto_venta=self.pv, activo=True)
+        carta.productos.add(self.producto)
+        hoy = timezone.localdate()
+        for porcentaje in (10, 20):
+            OfertaTemporada.objects.create(
+                nombre=f'Verano {porcentaje}', fecha_inicio=hoy, fecha_fin=hoy,
+                descuento_porcentaje=porcentaje, medio_pago_requerido='DEBITO', activa=True,
+            )
+        resp = self.client.post(reverse('crear_ticket'), {
+            'items_json': json.dumps([{'id': self.producto.pk}]), 'metodo_pago': 'DEBITO',
+        }, HTTP_ACCEPT='application/json')
+        self.assertEqual(resp.status_code, 200)
+        venta = Venta.objects.get(pk=resp.json()['venta_id'])
+        self.assertEqual(venta.caja.cajero, self.admin_user)
+        self.assertEqual(venta.get_subtotal_consumo(), 4000)
+        carta.activo = False
+        carta.save(update_fields=['activo'])
+        self.assertFalse(self.pv.get_productos_disponibles().filter(pk=self.producto.pk).exists())
+
+    def test_registro_invalido_ajax_conserva_formulario(self):
+        self.client.force_login(self.admin_user)
+        total = User.objects.count()
+        resp = self.client.post(reverse('administrador_trabajadores'), {
+            'accion': 'crear', 'nombre': 'Prueba', 'apellido': 'Modal', 'rol': 'CAJERO',
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn('contraseña', resp.json()['error'])
+        self.assertEqual(User.objects.count(), total)
+
     def test_banner_jornada_cerrada_y_alerta_cambio_local_sync(self):
         self.client.force_login(self.cajero_user)
         delta = self.client.get(reverse('api_sincronizacion_estado')).json()

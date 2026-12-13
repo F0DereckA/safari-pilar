@@ -453,7 +453,7 @@
                                         <i class="bi bi-eye-fill me-1"></i>Ver Detalle
                                     </button>
                                     {% if t.ticket_id %}
-                                    <a href="{% url 'ver_imprimir_ticket_digital' t.ticket_id %}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-dark rounded-pill px-2 py-1 fw-bold" title="Ver o imprimir ticket digital">
+                                    <a href="{% url 'ver_imprimir_ticket_digital' t.ticket_id %}" class="btn btn-sm btn-outline-dark rounded-pill px-2 py-1 fw-bold" title="Ver o imprimir ticket digital">
                                         <i class="bi bi-printer me-1" aria-hidden="true"></i>Ticket
                                     </a>
                                     {% endif %}

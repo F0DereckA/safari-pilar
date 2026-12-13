@@ -107,6 +107,7 @@
                                 Cierre: <strong>{{ jornada_activa.fecha_hora_cierre|date:"H:i"|default:"--" }} hrs</strong> por <strong>{{ jornada_activa.usuario_cierre.get_full_name|default:jornada_activa.usuario_cierre.username }}</strong> |
                                 Cajas del D&iacute;a: <strong>{{ cajas_jornada|length }}</strong>
                                 <span class="text-success fw-bold">(Jornada consolidada)</span>
+                                <a href="{% url 'administrador_pos' %}" class="btn btn-danger rounded-pill ms-2">Abrir otra jornada en POS</a>
                             </small>
                         </div>
                     </div>
@@ -128,9 +129,7 @@
                             </small>
                         </div>
                     </div>
-                    <span class="badge bg-secondary text-white rounded-pill px-3 py-2 fw-bold">
-                        <i class="bi bi-lock-fill me-1"></i> Fuera de Turno
-                    </span>
+                    <a href="{% url 'administrador_pos' %}" class="btn btn-danger rounded-pill px-3 py-2 fw-bold">Abrir jornada en POS</a>
                 </div>
             </div>
         </div>
@@ -781,6 +780,7 @@
 
 
     <!-- Tarea 1: Auto-actualización fluida en tiempo real de paneles administrativos sin F5 con Scroll Lock -->
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="{% static 'js/administrador/panel_principal.js' %}?v=20261201"></script>
 </body>
 </html>
