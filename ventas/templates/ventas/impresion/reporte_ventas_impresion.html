@@ -87,6 +87,8 @@
         </div>
     </div>
 
+    {% include 'ventas/impresion/desglose_propinas.html' with resumen=datos pagado=datos.total_ventas redondeo=datos.total_redondeo only %}
+
     <!-- Desglose por Medio de Pago -->
     <h2 class="h5 fw-bold text-dark mb-2" style="font-family: 'Oswald', sans-serif;">
         <i class="bi bi-wallet2 text-danger me-1" aria-hidden="true"></i> Desglose por Medio de Pago

@@ -281,6 +281,8 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
         "total_neto_sin_iva": total_neto_sin_iva,
         "total_iva_19": total_iva_19,
         "total_propinas": total_propinas,
+        "total_consumo": desglose_tributario['total_consumo'],
+        "desglose_propinas": desglose_tributario['desglose_propinas'],
         "total_redondeo": total_redondeo,
         "total_tickets": total_tickets,
         "ticket_promedio": ticket_promedio,
@@ -363,7 +365,7 @@ def generar_excel_ventas(datos):
     ws["A6"] = "Desglose Tributario:"
     ws["B6"] = (
         f"Neto ${datos.get('total_neto_sin_iva', 0):,} | IVA 19% ${datos.get('total_iva_19', 0):,} | "
-        f"Propinas ${datos.get('total_propinas', 0):,}"
+        f"Consumo ${datos['total_consumo']:,} | Propinas ${datos['total_propinas']:,}"
     ).replace(",", ".")
     ws["E4"] = "Fecha Emisión:"
     ws["F4"] = datos["fecha_emision"]
@@ -525,6 +527,33 @@ def generar_excel_ventas(datos):
             celda.alignment = Alignment(vertical="center", horizontal="right" if celda.data_type == "n" else "left", indent=1)
 
     out = io.BytesIO()
+    prop = wb.create_sheet("Propinas")
+    prop.sheet_view.showGridLines = False
+    for letra, ancho in (("A", 32), ("B", 18), ("C", 24)):
+        prop.column_dimensions[letra].width = ancho
+    prop.merge_cells("A1:C1")
+    prop["A1"] = "Propinas · Ley 20.918"
+    prop["A1"].font = font_title
+    prop["A1"].fill = fill_red
+    prop.row_dimensions[1].height = 32
+    prop.merge_cells("A2:C2")
+    prop["A2"] = sanitizar_celda_excel(f"{datos['titulo_periodo']} · {datos['nombre_local']}")
+    prop["A2"].alignment = Alignment(wrap_text=True)
+    prop.row_dimensions[2].height = 32
+    for etiqueta, clave in (("Total Consumo", "total_consumo"), ("Total Propinas", "total_propinas"),
+                            ("Redondeo", "total_redondeo"), ("Total Pagado", "total_ventas")):
+        prop.append([etiqueta, None, datos[clave]])
+    prop.append(["Tramo", "Tickets", "Propinas (CLP)"])
+    for tramo in datos["desglose_propinas"]:
+        prop.append([tramo["etiqueta"], tramo["cantidad"], tramo["monto"]])
+    for fila in prop.iter_rows(min_row=3):
+        n = fila[0].row
+        prop.row_dimensions[n].height = 23
+        fila[2].number_format = '$#,##0'
+        for celda in fila:
+            celda.font = font_header if n == 7 else font_bold if n == 6 else font_normal
+            celda.fill = fill_red if n == 7 else fill_cream if n == 6 else banda if n % 2 else fill_gray
+            celda.alignment = Alignment(vertical="center", horizontal="left" if celda.column == 1 else "right", indent=1)
     wb.save(out)
     out.seek(0)
     return out
@@ -574,12 +603,14 @@ def generar_word_ventas(datos):
     p_meta.runs[0].font.size = Pt(12)
     p_meta.runs[0].font.color.rgb = RGBColor(139, 0, 0)
 
-    t_meta = doc.add_table(rows=7, cols=2)
+    t_meta = doc.add_table(rows=9, cols=2)
     t_meta.alignment = WD_TABLE_ALIGNMENT.CENTER
     meta_rows = [
         ("Fecha y Hora de Emisión:", datos["fecha_emision"]),
         ("Punto Gastronómico:", datos["nombre_local"]),
         ("Total Ventas Recaudado:", f"${datos['total_ventas']:,} CLP".replace(",", ".")),
+        ("Total Consumo:", f"${datos['total_consumo']:,} CLP".replace(",", ".")),
+        ("Redondeo:", f"${datos['total_redondeo']:,} CLP".replace(",", ".")),
         ("Consumo Neto Afecto (sin IVA):", f"${datos.get('total_neto_sin_iva', 0):,} CLP".replace(",", ".")),
         ("IVA Débito Fiscal (19%):", f"${datos.get('total_iva_19', 0):,} CLP".replace(",", ".")),
         ("Propinas Ley 20.918 (Exentas):", f"${datos.get('total_propinas', 0):,} CLP".replace(",", ".")),
@@ -595,8 +626,20 @@ def generar_word_ventas(datos):
     doc.add_paragraph().paragraph_format.space_after = Pt(10)
 
     # TABLA DE INDICADORES / MEDIOS DE PAGO
+    titulo_propinas = doc.add_paragraph()
+    titulo_propinas.add_run("2. PROPINAS · LEY 20.918").bold = True
+    titulo_propinas.runs[0].font.color.rgb = RGBColor(139, 0, 0)
+    t_propinas = doc.add_table(rows=1, cols=3)
+    for celda, texto in zip(t_propinas.rows[0].cells, ("Tramo", "Tickets", "Propinas (CLP)")):
+        celda.paragraphs[0].add_run(texto).bold = True
+    for tramo in datos["desglose_propinas"]:
+        celdas = t_propinas.add_row().cells
+        celdas[0].text = tramo["etiqueta"]
+        celdas[1].text = str(tramo["cantidad"])
+        celdas[2].text = f"${tramo['monto']:,}".replace(",", ".")
+
     p_pagos = doc.add_paragraph()
-    p_pagos.add_run("2. RECAUDACIÓN POR MEDIO DE PAGO\n").bold = True
+    p_pagos.add_run("3. RECAUDACIÓN POR MEDIO DE PAGO\n").bold = True
     p_pagos.runs[0].font.size = Pt(12)
     p_pagos.runs[0].font.color.rgb = RGBColor(139, 0, 0)
 
@@ -617,7 +660,7 @@ def generar_word_ventas(datos):
 
     # DETALLE DE FILAS
     p_det = doc.add_paragraph()
-    p_det.add_run("3. DETALLE DE OPERACIONES / COMPARATIVA\n").bold = True
+    p_det.add_run("4. DETALLE DE OPERACIONES / COMPARATIVA\n").bold = True
     p_det.runs[0].font.size = Pt(12)
     p_det.runs[0].font.color.rgb = RGBColor(139, 0, 0)
 
@@ -672,7 +715,7 @@ def generar_word_ventas(datos):
     for parrafo in doc.paragraphs:
         if parrafo.text.strip():
             parrafo.paragraph_format.keep_with_next = True
-    for tabla in (t_meta, t_pagos, t_det):
+    for tabla in (t_meta, t_propinas, t_pagos, t_det):
         tabla.alignment = WD_TABLE_ALIGNMENT.CENTER
         if tabla is not t_meta:
             tabla.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))

@@ -1,0 +1,22 @@
+{% load safari_tags %}
+<section class="border rounded-3 bg-white p-3 mb-4">
+    <h2 class="h5 fw-bold">Consumo y propinas · Ley 20.918</h2>
+    <div class="row g-2 mb-3">
+        <div class="col-6 col-md-3">Total Consumo<strong class="d-block">{{ resumen.total_consumo|pesos_clp }}</strong></div>
+        <div class="col-6 col-md-3">Total Propinas<strong class="d-block text-success">{{ resumen.total_propinas|pesos_clp }}</strong></div>
+        <div class="col-6 col-md-3">Redondeo<strong class="d-block">{{ redondeo|pesos_clp }}</strong></div>
+        <div class="col-6 col-md-3">Total Pagado<strong class="d-block">{{ pagado|pesos_clp }}</strong></div>
+    </div>
+    <table class="table table-sm table-striped mb-0">
+        <thead><tr><th scope="col">Tramo</th><th scope="col" class="text-end">Tickets</th><th scope="col" class="text-end">Propinas (CLP)</th></tr></thead>
+        <tbody>
+            {% for tramo in resumen.desglose_propinas %}
+            <tr>
+                <th scope="row">{{ tramo.etiqueta }}{% if tramo.etiqueta == 'Personalizada' %} (manual u otro %){% endif %}</th>
+                <td class="text-end">{{ tramo.cantidad }}</td>
+                <td class="text-end">{{ tramo.monto|pesos_clp }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>

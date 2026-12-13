@@ -59,6 +59,7 @@ from .models import PuntoVenta, PerfilEmpleado, AlertaTraslado, Mesa, Jornada, C
 from .models import LecturaPedidoListo, ConfiguracionBeneficioTrabajador
 
 from .utils import (
+    desglose_venta,
 
     validar_y_calcular_precio_linea, registrar_precio_especial_auditoria,
 
@@ -134,6 +135,12 @@ def _rango_dia(fecha=None):
     tz_local = timezone.get_current_timezone()
     inicio = timezone.make_aware(datetime.datetime.combine(fecha, datetime.time.min), tz_local)
     return inicio, inicio + datetime.timedelta(days=1)
+
+
+def _ticket_preferido(venta):
+    tickets = list(venta.tickets_asociados.all())
+    return next((t for t in tickets if t.tipo_destino in ('COMPROBANTE', 'CAJA')),
+                tickets[0] if tickets else None)
 
 
 def get_locales_data(local_id_filtro=None):
@@ -253,11 +260,11 @@ def get_locales_data(local_id_filtro=None):
 
             if len(real_tickets) < 25:
                 estado_ticket = "Pagado" if rv.estado == 'PAGADA' else ("En Cocina" if any(it["destino"] == "Cocina" for it in v_items) else "En Barra")
-                t_list_rv = list(rv.tickets_asociados.all())
-                ticket_comp_id = next((tk.id for tk in t_list_rv if tk.tipo_destino == 'COMPROBANTE'), t_list_rv[0].id if t_list_rv else None)
+                comprobante = _ticket_preferido(rv)
                 real_tickets.append({
                     "id": f"COM-{rv.id:04d}",
-                    "ticket_id": ticket_comp_id,
+                    "ticket_id": comprobante.pk if comprobante else None,
+                    **desglose_venta(rv),
                     "hora": timezone.localtime(rv.fecha_hora).strftime("%H:%M"),
                     "cliente": rv.mesa.identificador if rv.mesa else "Mostrador",
                     "total": int(rv.total),
@@ -1532,13 +1539,17 @@ def _monitor_pos(request):
 
     if caja_activa:
 
-        ventas_recientes = Venta.objects.filter(caja=caja_activa).select_related('mesa').order_by('-fecha_hora')[:10]
+        ventas_recientes = Venta.objects.filter(caja=caja_activa).select_related('mesa').prefetch_related('tickets_asociados').order_by('-fecha_hora')[:10]
 
     elif local_operativo:
 
-        ventas_recientes = Venta.objects.filter(punto_venta=local_operativo).select_related('mesa').order_by('-fecha_hora')[:10]
+        ventas_recientes = Venta.objects.filter(punto_venta=local_operativo).select_related('mesa').prefetch_related('tickets_asociados').order_by('-fecha_hora')[:10]
 
 
+
+    for reciente in ventas_recientes:
+        reciente.ticket_preferido = _ticket_preferido(reciente)
+        reciente.desglose = desglose_venta(reciente)
 
     # Consultar Pedidos reales del día en el local para el Monitor en Vivo del Cajero
 
@@ -6224,6 +6235,7 @@ def administrador_historial(request):
                 v_icono = 'bi-receipt text-warning'
             eventos.append({
                 'id_ref': f"VEN-{v.id}",
+                'desglose': desglose_venta(v) if v.propina else None,
                 'tipo': 'VENTA',
                 'subtipo': f"Venta {v.get_modalidad_display()}",
                 'badge_clase': v_badge,
@@ -9622,6 +9634,9 @@ def ver_imprimir_ticket_digital(request, ticket_id):
         'punto_impresion': punto_imp,
 
         'subtotal_consumo': subtotal_consumo,
+        'desglose': desglose_venta(venta_obj) if venta_obj else None,
+        'sugerir_propina': bool(venta_obj and venta_obj.estado != 'PAGADA' and not venta_obj.propina and
+                                (venta_obj.modalidad == 'MESA' or venta_obj.mesa_id)),
 
         'monto_neto': monto_neto,
 

@@ -112,6 +112,17 @@ document.addEventListener('DOMContentLoaded', function () {
         document.getElementById('mdlTicketHora').innerText = hora + ' hrs';
         document.getElementById('mdlTicketCajero').innerText = cajero;
         document.getElementById('mdlTicketTotal').innerText = total;
+        const propina = Number(btn.dataset.ticketPropina);
+        const porcentaje = Number(btn.dataset.ticketPorcentajePropina);
+        const redondeo = Number(btn.dataset.ticketRedondeo);
+        const etiqueta = porcentaje ? porcentaje + '%' : 'Manual';
+        document.getElementById('mdlTicketConsumo').textContent = formatearMonedaLocal(Number(btn.dataset.ticketConsumo));
+        document.getElementById('mdlTicketPropina').textContent = propina
+            ? 'Propina (' + etiqueta + '): +' + formatearMonedaLocal(propina)
+            : 'Sin propina ($0)';
+        document.getElementById('mdlTicketRedondeo').textContent = redondeo
+            ? 'Redondeo: ' + formatearMonedaLocal(redondeo) : '';
+        document.getElementById('mdlTicketTotalLabel').textContent = estado === 'Pagado' ? 'Total Pagado' : 'Total pendiente';
 
         const rolBadge = document.getElementById('mdlTicketRolBadge');
         if (rol === 'Mesero') {

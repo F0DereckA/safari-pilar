@@ -216,6 +216,9 @@
                             <td>
                                 <div class="fw-bold text-dark">{{ ev.titulo }}</div>
                                 <small class="text-muted d-block">{{ ev.descripcion }}</small>
+                                {% if ev.desglose %}
+                                <small class="d-block">Consumo {{ ev.desglose.consumo|pesos_clp }} · Propina ({{ ev.desglose.etiqueta_propina }}): +{{ ev.desglose.propina|pesos_clp }}{% if ev.desglose.redondeo %} · Redondeo {{ ev.desglose.redondeo|pesos_clp }}{% endif %} · Total {{ ev.monto|pesos_clp }}</small>
+                                {% endif %}
                             </td>
 
                             <!-- Punto de Venta -->

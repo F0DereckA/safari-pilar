@@ -426,7 +426,12 @@
                                 {% endif %}
                                 <strong class="text-dark small">{{ t.cajero }}</strong>
                             </td>
-                            <td><strong class="text-dark" style="font-family: 'Oswald', sans-serif; font-size: 1.1rem;">{{ t.total|pesos_clp }}</strong></td>
+                            <td><strong class="text-dark" style="font-family: 'Oswald', sans-serif; font-size: 1.1rem;">{{ t.total|pesos_clp }}</strong>
+                                {% if t.propina %}
+                                <small class="d-block text-muted">Consumo {{ t.consumo|pesos_clp }}</small>
+                                <small class="d-block text-success">+Propina {{ t.etiqueta_propina }} ({{ t.propina|pesos_clp }})</small>
+                                {% endif %}
+                            </td>
                             <td>
                                 {% if t.estado == 'En Cocina' %}
                                 <span class="badge bg-danger text-white"><i class="bi bi-fire me-1"></i>{{ t.estado }}</span>
@@ -448,6 +453,10 @@
                                         data-ticket-cajero="{{ t.cajero }}"
                                         data-ticket-rol="{{ t.creador_rol }}"
                                         data-ticket-total="{{ t.total|pesos_clp }}"
+                                        data-ticket-consumo="{{ t.consumo|stringformat:'d' }}"
+                                        data-ticket-propina="{{ t.propina|stringformat:'d' }}"
+                                        data-ticket-porcentaje-propina="{{ t.porcentaje_propina|stringformat:'d' }}"
+                                        data-ticket-redondeo="{{ t.redondeo|stringformat:'d' }}"
                                         data-ticket-estado="{{ t.estado }}"
                                         data-ticket-items="{{ t.items_json }}">
                                         <i class="bi bi-eye-fill me-1"></i>Ver Detalle
@@ -532,9 +541,12 @@
 
                         <!-- Totales -->
                         <div class="p-3 rounded-3" style="background-color: var(--safari-cafe-light); border: 1.5px dashed var(--safari-cafe-medium);">
-                            <div class="d-flex justify-content-between align-items-center">
+                            <div class="d-flex justify-content-between">Subtotal Consumo (productos)<strong id="mdlTicketConsumo"></strong></div>
+                            <div class="text-success text-end" id="mdlTicketPropina"></div>
+                            <div class="text-end small" id="mdlTicketRedondeo"></div>
+                            <div class="d-flex justify-content-between align-items-center border-top mt-2 pt-2">
                                 <div>
-                                    <span class="text-muted small d-block">TOTAL DE LA VENTA (CLP):</span>
+                                    <span class="text-muted small d-block"><span id="mdlTicketTotalLabel">Total Pagado</span></span>
                                     <small class="text-muted" id="mdlTicketItemsConteo" style="font-size: 0.75rem;">0 productos</small>
                                 </div>
                                 <div class="h3 fw-bold text-danger mb-0" id="mdlTicketTotal" style="font-family: 'Oswald', sans-serif;">

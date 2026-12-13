@@ -662,6 +662,18 @@ def generar_contenido_ticket_barra(pedido, items_barra, es_reimpresion=False, nu
 
 
 
+def desglose_venta(venta):
+    propina = int(venta.propina or 0)
+    porcentaje = int(venta.porcentaje_propina or 0)
+    return {
+        'consumo': int(venta.get_subtotal_consumo()),
+        'propina': propina,
+        'porcentaje_propina': porcentaje,
+        'etiqueta_propina': (f'{porcentaje}%' if porcentaje else 'Manual') if propina else 'Sin propina',
+        'redondeo': int(venta.redondeo_ley_20956 or 0),
+    }
+
+
 def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpresion=0, usuario_reimpresion=None):
 
     """
@@ -794,11 +806,13 @@ def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpre
 
     if getattr(venta, 'propina', 0) and venta.propina > 0:
 
-        pct_txt = f"{venta.porcentaje_propina}%" if getattr(venta, 'porcentaje_propina', None) else "Vol."
+        pct_txt = desglose_venta(venta)['etiqueta_propina']
 
         prop_val_str = f"+${int(venta.propina):,}".replace(",", ".")
 
-        lineas.append(f"Propina {pct_txt} (Exenta IVA):    {prop_val_str:>16}")
+        lineas.append(f"Propina {pct_txt} (Exenta IVA): {prop_val_str:>12}")
+    elif venta.estado == 'PAGADA':
+        lineas.append("Propina: $0 (No incluida)")
 
 
 
@@ -2321,8 +2335,8 @@ def _parsear_monto_propina_seguro(monto_propina_raw, base_consumo):
             return Decimal('0'), 0
         tope = max(Decimal('1000000'), Decimal(str(base_consumo or 0)) * Decimal('10'))
         dec = min(dec, tope)
-        pct = int(round((dec / base_consumo) * Decimal('100'))) if base_consumo > 0 else 0
-        return dec, min(pct, 1000)
+        # El monto manual no representa un porcentaje seleccionado.
+        return dec, 0
     except Exception:
         return Decimal('0'), 0
 
@@ -2710,9 +2724,22 @@ def calcular_desglose_tributario_ventas(ventas_qs):
     Separa el total cobrado en consumo afecto bruto, neto sin IVA (19%), IVA débito fiscal,
     propinas exentas (Ley 20.918) y ajuste de redondeo (Ley 20.956).
     """
-    from django.db.models import Count, Sum
+    from django.db.models import Q
 
+    con_propina = Q(propina__gt=0)
+    tramos = {
+        '10%': con_propina & Q(porcentaje_propina=10),
+        '15%': con_propina & Q(porcentaje_propina=15),
+        '20%': con_propina & Q(porcentaje_propina=20),
+        'Personalizada': con_propina & ~Q(porcentaje_propina__in=(10, 15, 20)),
+        'Sin propina': Q(propina=0),
+    }
+    campos = {}
+    for i, filtro in enumerate(tramos.values()):
+        campos[f'cantidad_{i}'] = Count('pk', filter=filtro)
+        campos[f'monto_{i}'] = Sum('propina', filter=filtro)
     agg = ventas_qs.aggregate(
+        **campos,
         total_ventas=Sum('total'),
         total_propinas=Sum('propina'),
         total_red=Sum('redondeo_ley_20956'),
@@ -2728,6 +2755,11 @@ def calcular_desglose_tributario_ventas(ventas_qs):
     return {
         'total_recaudado': tot_recaudado,
         'total_consumo_bruto': consumo_bruto,
+        'total_consumo': int(consumo_bruto),
+        'desglose_propinas': [
+            {'etiqueta': etiqueta, 'cantidad': agg[f'cantidad_{i}'], 'monto': int(agg[f'monto_{i}'] or 0)}
+            for i, etiqueta in enumerate(tramos)
+        ],
         'total_neto_sin_iva': neto_sin_iva,
         'total_iva_19': iva_debito,
         'total_propinas': tot_propinas,
@@ -3304,6 +3336,8 @@ def generar_reporte_estadistico_integral(
             'total_iva_19': int(total_iva_19),
 
             'total_propinas': int(total_propinas),
+            'total_consumo': desglose_trib['total_consumo'],
+            'desglose_propinas': desglose_trib['desglose_propinas'],
 
             'total_sin_redondeo': int(total_sin_redondeo),
 

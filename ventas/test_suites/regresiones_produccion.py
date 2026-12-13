@@ -36,6 +36,99 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
         DetallePedido.objects.create(pedido=self.pedido, producto=self.producto, cantidad=1)
         self.client.force_login(self.cajero_user)
 
+    def _venta_con_propina(self, porcentaje, monto):
+        from ventas.models import DetalleVenta
+        from ventas.utils import generar_contenido_comprobante_venta
+
+        venta = Venta.objects.create(
+            caja=self.caja, cajero=self.cajero_user, punto_venta=self.pv, estado='PAGADA',
+            metodo_pago='DEBITO', porcentaje_propina=porcentaje, propina=monto,
+            total_sin_redondeo=7500 + monto, total=7500 + monto,
+        )
+        DetalleVenta.objects.create(venta=venta, producto=self.producto, cantidad=3,
+                                    precio_aplicado=2500, subtotal=7500)
+        comprobante = Ticket.objects.create(
+            venta=venta, tipo_destino='COMPROBANTE', codigo=f'COMP-{venta.pk}',
+            contenido_impresion=generar_contenido_comprobante_venta(venta),
+        )
+        Ticket.objects.create(venta=venta, tipo_destino='COCINA', codigo=f'COC-{venta.pk}')
+        return comprobante
+
+    def test_propina_comprobantes_local_pos_e_historial(self):
+        from ventas.utils import _parsear_monto_propina_seguro
+
+        self.assertEqual(_parsear_monto_propina_seguro('750', Decimal('7500')), (750, 0))
+        casos = [(10, 750, '10%', '$750', '$8.250'), (20, 1500, '20%', '$1.500', '$9.000'),
+                 (0, 0, 'Sin propina', '$0', '$7.500'), (0, 400, 'Manual', '$400', '$7.900')]
+        tickets = [self._venta_con_propina(pct, monto) for pct, monto, *_ in casos]
+        vendedor = self.client.get(reverse('vendedor'))
+        self.client.force_login(self.admin_user)
+        pos = self.client.get(reverse('administrador_pos'))
+        local = self.client.get(reverse('administrador_local', args=[self.pv.pk]))
+        historial = self.client.get(reverse('administrador_historial'))
+        for campo in ('mdlTicketConsumo', 'mdlTicketPropina', 'mdlTicketTotal'):
+            self.assertContains(local, f'id="{campo}"')
+        for ticket, (pct, monto, etiqueta, importe, total) in zip(tickets, casos):
+            with self.subTest(etiqueta=etiqueta):
+                url = reverse('ver_imprimir_ticket_digital', args=[ticket.pk])
+                digital = self.client.get(url)
+                self.assertContains(digital, f'Total Pagado: {total}')
+                self.assertIn('Subtotal Consumo:', ticket.contenido_impresion)
+                self.assertIn(total, ticket.contenido_impresion)
+                fila = next(t for t in local.context['local']['tickets_recientes'] if t['ticket_id'] == ticket.pk)
+                self.assertEqual((fila['consumo'], fila['propina'], fila['porcentaje_propina'],
+                                  fila['etiqueta_propina']), (7500, monto, pct, etiqueta))
+                for clave, valor in [('consumo', 7500), ('propina', monto), ('porcentaje-propina', pct)]:
+                    self.assertContains(local, f'data-ticket-{clave}="{valor}"')
+                for pagina in (local, vendedor, pos):
+                    self.assertContains(pagina, f'href="{url}"')
+                    self.assertContains(pagina, total)
+                    if monto:
+                        self.assertContains(pagina, f'+Propina {etiqueta} ({importe})')
+                        self.assertContains(pagina, 'Consumo $7.500')
+                if monto:
+                    self.assertIn(f'Propina {etiqueta} (Exenta IVA):', ticket.contenido_impresion)
+                    self.assertContains(digital, f'Propina ({etiqueta}): +{importe}')
+                    self.assertContains(historial, f'Consumo $7.500 · Propina ({etiqueta}): +{importe} · Total {total}')
+                else:
+                    self.assertIn('Propina: $0 (No incluida)', ticket.contenido_impresion)
+                    self.assertContains(digital, 'Propina: $0 (No incluida)')
+                    self.assertNotContains(digital, 'Sugerencia de Propina')
+
+    def test_propina_dashboard_pdf_excel_word(self):
+        from docx import Document
+        from openpyxl import load_workbook
+        from ventas.exportador_reportes import obtener_datos_reporte, generar_excel_ventas, generar_word_ventas
+        from ventas.utils import generar_reporte_estadistico_integral
+
+        for pct, monto in [(10, 750), (20, 1500), (0, 0), (0, 400), (15, 1125), (10, 750)]:
+            self._venta_con_propina(pct, monto)
+        esperado = [('10%', 2, 1500), ('15%', 1, 1125), ('20%', 1, 1500),
+                    ('Personalizada', 1, 400), ('Sin propina', 1, 0)]
+        datos = obtener_datos_reporte('dia')
+        for resumen in (datos, generar_reporte_estadistico_integral()['ventas']):
+            self.assertEqual((resumen['total_consumo'], resumen['total_propinas']), (45000, 4525))
+            self.assertEqual([(r['etiqueta'], r['cantidad'], r['monto'])
+                              for r in resumen['desglose_propinas']], esperado)
+        self.client.force_login(self.admin_user)
+        pdf = self.client.get(reverse('exportar_reporte_ventas'), {'tipo_rango': 'dia', 'formato': 'pdf'})
+        dashboard = self.client.get(reverse('administrador_dashboard'))
+        for pagina in (dashboard, pdf):
+            for texto in ('Total Consumo', '$45.000', 'Total Propinas', '$4.525', '$49.525'):
+                self.assertContains(pagina, texto)
+            for etiqueta, _, monto in esperado:
+                self.assertContains(pagina, etiqueta)
+                self.assertContains(pagina, f"${monto:,}".replace(',', '.'))
+        hoja = load_workbook(generar_excel_ventas(datos), data_only=True)['Propinas']
+        self.assertEqual((hoja['C3'].value, hoja['C4'].value, hoja['C6'].value), (45000, 4525, 49525))
+        self.assertEqual(list(hoja.iter_rows(min_row=8, values_only=True)), esperado)
+        tablas = Document(generar_word_ventas(datos)).tables
+        meta = [fila.cells[1].text for fila in tablas[0].rows]
+        for importe in ('$45.000 CLP', '$4.525 CLP', '$49.525 CLP'):
+            self.assertIn(importe, meta)
+        self.assertEqual([[c.text for c in fila.cells] for fila in tablas[1].rows[1:]],
+                         [[e, str(n), f"${m:,}".replace(',', '.')] for e, n, m in esperado])
+
     def test_lectura_alerta_persistida_y_json_ok(self):
         self.client.force_login(self.admin_user)
         alerta = AlertaTraslado.objects.create(empleado=self.mesero_user, punto_venta_destino=self.pv)

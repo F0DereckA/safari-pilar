@@ -1,4 +1,4 @@
-{% load static %}
+{% load static safari_tags %}
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -488,7 +488,12 @@
                                     </span>
                                 {% endif %}
                             </td>
-                            <td class="fw-bold">${{ v.total|floatformat:0 }} CLP</td>
+                            <td class="fw-bold">{{ v.total|pesos_clp }} CLP
+                                {% if v.desglose.propina %}
+                                <small class="d-block text-muted">Consumo {{ v.desglose.consumo|pesos_clp }}</small>
+                                <small class="d-block text-success">+Propina {{ v.desglose.etiqueta_propina }} ({{ v.desglose.propina|pesos_clp }})</small>
+                                {% endif %}
+                            </td>
                             <td>{{ v.get_metodo_pago_display }}</td>
                             <td>
                                 {% if v.estado == 'PAGADA' %}
@@ -506,7 +511,7 @@
                                 {% endif %}
                             </td>
                             <td class="text-end">
-                                {% with ticket_imp=v.tickets_asociados.first %}
+                                {% with ticket_imp=v.ticket_preferido %}
                                 {% if ticket_imp %}
                                 <a href="{% url 'ver_imprimir_ticket_digital' ticket_imp.id %}" class="btn btn-sm btn-outline-dark rounded-pill px-3 me-1" title="Ver o imprimir ticket digital">
                                     <i class="bi bi-printer me-1" aria-hidden="true"></i> Ticket
