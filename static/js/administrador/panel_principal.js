@@ -1,4 +1,8 @@
 document.addEventListener('DOMContentLoaded', function() {
+    if (window.SafariUtils && typeof window.SafariUtils.initToasts === 'function') {
+        window.SafariUtils.initToasts({ delay: 4000 });
+        return;
+    }
     document.querySelectorAll('.toast-container .toast').forEach(function(el) {
         const toast = new bootstrap.Toast(el, { delay: 4000 });
         toast.show();

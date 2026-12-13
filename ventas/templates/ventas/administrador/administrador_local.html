@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
     <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
     <link rel="stylesheet" href="{% static 'css/administrador/local.css' %}">
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 <body class="d-flex flex-column min-vh-100">
 
@@ -438,18 +439,25 @@
                                 {% endif %}
                             </td>
                             <td class="text-center">
-                                <button type="button" 
-                                    class="btn btn-sm btn-outline-danger rounded-pill px-2 py-1 fw-bold shadow-none btn-ver-detalle-ticket" 
-                                    data-ticket-id="{{ t.id }}"
-                                    data-ticket-hora="{{ t.hora }}"
-                                    data-ticket-cliente="{{ t.cliente }}"
-                                    data-ticket-cajero="{{ t.cajero }}"
-                                    data-ticket-rol="{{ t.creador_rol }}"
-                                    data-ticket-total="{{ t.total|pesos_clp }}"
-                                    data-ticket-estado="{{ t.estado }}"
-                                    data-ticket-items='{{ t.items_json|safe }}'>
-                                    <i class="bi bi-eye-fill me-1"></i>Ver Detalle
-                                </button>
+                                <div class="d-inline-flex align-items-center justify-content-center gap-1 flex-wrap">
+                                    <button type="button" 
+                                        class="btn btn-sm btn-outline-danger rounded-pill px-2 py-1 fw-bold shadow-none btn-ver-detalle-ticket" 
+                                        data-ticket-id="{{ t.id }}"
+                                        data-ticket-hora="{{ t.hora }}"
+                                        data-ticket-cliente="{{ t.cliente }}"
+                                        data-ticket-cajero="{{ t.cajero }}"
+                                        data-ticket-rol="{{ t.creador_rol }}"
+                                        data-ticket-total="{{ t.total|pesos_clp }}"
+                                        data-ticket-estado="{{ t.estado }}"
+                                        data-ticket-items="{{ t.items_json }}">
+                                        <i class="bi bi-eye-fill me-1"></i>Ver Detalle
+                                    </button>
+                                    {% if t.ticket_id %}
+                                    <a href="{% url 'ver_imprimir_ticket_digital' t.ticket_id %}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-dark rounded-pill px-2 py-1 fw-bold" title="Ver o imprimir ticket digital">
+                                        <i class="bi bi-printer me-1" aria-hidden="true"></i>Ticket
+                                    </a>
+                                    {% endif %}
+                                </div>
                             </td>
                         </tr>
                         {% empty %}
@@ -562,6 +570,9 @@
 
     <!-- Bootstrap 5 JS Bundle -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+    <script src="{% static 'js/global/anti_doble_envio.js' %}"></script>
+    <script src="{% static 'js/global/seguridad_sesion.js' %}"></script>
 
     <!-- Script para Gestión Dinámica del Centro de Alertas del Local -->
 

@@ -115,8 +115,7 @@
         if (inputToken && inputToken.value) return inputToken.value;
         const hiddenGlobal = document.getElementById('csrfTokenVendedorGlobal') || document.getElementById('csrfTokenMeseroGlobal');
         if (hiddenGlobal && hiddenGlobal.value) return hiddenGlobal.value;
-        const cookieMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
-        return cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
+        return '';
     }
 
     document.addEventListener('DOMContentLoaded', function () {

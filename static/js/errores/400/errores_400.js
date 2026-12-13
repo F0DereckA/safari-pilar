@@ -3,6 +3,10 @@
    ========================================================================== */
 
 function volverAtrasSafari() {
+    if (window.SafariUtils && typeof window.SafariUtils.volverAtras === 'function') {
+        window.SafariUtils.volverAtras('/');
+        return;
+    }
     if (window.history.length > 1) {
         window.history.back();
     } else {

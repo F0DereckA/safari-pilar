@@ -566,21 +566,25 @@
         function start(options) {
             const storageKey = options.storageKey || 'safari_audio_v2_cajero';
             const visibleMs = options.visibleMs || 2000;
-            const hiddenMs = options.hiddenMs || 5000;
             let seenKeys = null;
+            let lastVersion = null;
             let inFlight = false;
             let pendingRun = false;
             let timerId = null;
 
             function schedule(customDelay) {
                 clearTimeout(timerId);
-                const delay = typeof customDelay === 'number'
-                    ? customDelay
-                    : (document.visibilityState === 'visible' ? visibleMs : hiddenMs);
+                if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') {
+                    return;
+                }
+                const delay = typeof customDelay === 'number' ? customDelay : visibleMs;
                 timerId = setTimeout(tick, delay);
             }
 
             async function tick() {
+                if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') {
+                    return;
+                }
                 if (inFlight) {
                     pendingRun = true;
                     return;
@@ -588,13 +592,15 @@
                 inFlight = true;
                 const revisionLecturas = global.SafariSync.revision;
                 try {
-                    const resp = await global.SafariSync.fetch('/api/sincronizacion/estado/', {
+                    const search = (global.location && global.location.search) || '';
+                    const resp = await global.SafariSync.fetch('/api/sincronizacion/estado/' + search, {
                         headers: { 'X-Requested-With': 'XMLHttpRequest' },
                         priority: 'low',
                     });
                     if (resp.ok) {
                         const delta = await resp.json();
                         if (revisionLecturas !== global.SafariSync.revision) return;
+                        if (global.SafariSync?.checkLocalChange?.(delta)) return;
                         if (delta.ok && Array.isArray(delta.listos_detalle)) {
                             const actuales = new Set(delta.listos_detalle.map((i) => i.key));
                             if (seenKeys === null) {
@@ -606,6 +612,19 @@
                                 if (nuevos.length > 0) {
                                     SafariAudioAlerts.play('pedido_listo', storageKey);
                                     nuevos.slice(0, 3).forEach((i) => SafariReadyNotifier.notifyReady(i));
+                                }
+                            }
+                        }
+                        if (delta.ok && delta.version) {
+                            if (lastVersion === null) {
+                                lastVersion = delta.version;
+                            } else if (delta.version !== lastVersion) {
+                                lastVersion = delta.version;
+                                if (typeof options.onVersionChange === 'function') {
+                                    try { options.onVersionChange(delta); } catch (_err) {}
+                                }
+                                if (typeof document !== 'undefined' && typeof CustomEvent === 'function' && typeof document.dispatchEvent === 'function') {
+                                    document.dispatchEvent(new CustomEvent('safari:sync-version', { detail: delta }));
                                 }
                             }
                         }
@@ -626,7 +645,7 @@
                 if (document.visibilityState === 'visible') {
                     tick();
                 } else {
-                    schedule(hiddenMs);
+                    clearTimeout(timerId);
                 }
             });
 

@@ -11,6 +11,8 @@
         return;
     }
 
+    window.__safariSessionControlActive = true;
+
     const TIEMPO_TOTAL_SEGUNDOS = 15 * 60; // 15 minutos (900s)
     let segundosRestantes = TIEMPO_TOTAL_SEGUNDOS;
     let timerInterval = null;
@@ -53,6 +55,19 @@
 
             relojEl = construirRelojElemento();
             if (contenedorNav) {
+                // Evitar badge duplicado ("Sesión Activa" + "Sesión: 15:00") en #contenedorRelojSesion
+                contenedorNav.querySelectorAll('[data-safari-session-placeholder]').forEach(function (placeholder) {
+                    placeholder.remove();
+                });
+                const textoPlaceholder = contenedorNav.querySelector('#relojSesionTexto');
+                if (textoPlaceholder) {
+                    const badgePadre = textoPlaceholder.closest('.badge');
+                    if (badgePadre) {
+                        badgePadre.remove();
+                    } else {
+                        textoPlaceholder.remove();
+                    }
+                }
                 const btnSalir = contenedorNav.querySelector('a[href*="logout"]');
                 if (btnSalir && btnSalir.parentNode === contenedorNav) {
                     contenedorNav.insertBefore(relojEl, btnSalir);

@@ -1,8 +1,6 @@
 import re
-from datetime import timedelta
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext as _
-from django.utils import timezone
 
 
 MAX_PASSWORD_LENGTH = 30

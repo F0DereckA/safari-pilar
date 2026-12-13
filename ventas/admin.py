@@ -4,7 +4,10 @@ from .models import (
     Menu, PrecioEspecial, Mesa, Venta, DetalleVenta, Pedido,
     DetallePedido, Ticket, Entrega, ConsumoInterno, DetalleConsumoInterno,
     AlertaTraslado, ReasignacionMesa, RegistroPrecioEspecial,
-    PuntoImpresion, RegistroImpresion
+    PuntoImpresion, RegistroImpresion,
+    ConvenioHuesped, ConsumoHuesped, OfertaTemporada,
+    RegistroConsentimiento, LecturaPedidoListo,
+    ConfiguracionBeneficioTrabajador,
 )
 
 @admin.register(PerfilEmpleado)
@@ -146,6 +149,70 @@ class RegistroPrecioEspecialAdmin(admin.ModelAdmin):
     list_display = ('id', 'venta', 'producto', 'precio_original', 'precio_aplicado', 'descuento_unitario', 'cantidad', 'usuario', 'motivo', 'fecha_hora')
     list_filter = ('motivo', 'fecha_hora', 'convenio_origen')
     search_fields = ('venta__id', 'producto__nombre', 'usuario__username', 'motivo')
+
+
+@admin.register(ConvenioHuesped)
+class ConvenioHuespedAdmin(admin.ModelAdmin):
+    list_display = ('id', 'codigo_qr', 'numero_cabana', 'nombre_titular', 'tipo_beneficio', 'valor_descuento', 'limite_diario', 'fecha_checkin', 'fecha_checkout', 'activo')
+    list_filter = ('tipo_beneficio', 'activo', 'fecha_checkin', 'fecha_checkout')
+    search_fields = ('codigo_qr', 'numero_cabana', 'nombre_titular', 'rut_titular')
+
+
+@admin.register(ConsumoHuesped)
+class ConsumoHuespedAdmin(admin.ModelAdmin):
+    list_display = ('id', 'convenio', 'ticket', 'venta', 'monto_original', 'monto_bonificado', 'monto_pagado', 'registrado_por', 'fecha_hora')
+    list_filter = ('fecha_hora', 'convenio__tipo_beneficio')
+    search_fields = ('convenio__codigo_qr', 'convenio__numero_cabana', 'convenio__nombre_titular', 'registrado_por__username', 'observaciones')
+
+
+@admin.register(OfertaTemporada)
+class OfertaTemporadaAdmin(admin.ModelAdmin):
+    list_display = ('id', 'nombre', 'tipo_campana', 'descuento_porcentaje', 'medio_pago_requerido', 'fecha_inicio', 'fecha_fin', 'usos_actuales', 'limite_usos', 'activa')
+    list_filter = ('tipo_campana', 'medio_pago_requerido', 'activa', 'fecha_inicio', 'fecha_fin')
+    search_fields = ('nombre', 'descripcion', 'banco_convenio')
+
+
+@admin.register(RegistroConsentimiento)
+class RegistroConsentimientoAdmin(admin.ModelAdmin):
+    list_display = ('id', 'username_snapshot', 'rol_snapshot', 'origen', 'version_politica', 'acepto_privacidad', 'acepto_terminos', 'acepto_cookies_analisis', 'aceptado_en')
+    list_filter = ('origen', 'acepto_privacidad', 'acepto_terminos', 'acepto_cookies_analisis', 'aceptado_en')
+    search_fields = ('username_snapshot', 'usuario__username', 'hash_integridad')
+    readonly_fields = (
+        'usuario', 'username_snapshot', 'rol_snapshot', 'origen',
+        'version_politica', 'version_terminos', 'acepto_privacidad',
+        'acepto_terminos', 'acepto_cookies_analisis', 'aceptado_en',
+        'ip_hash', 'user_agent_hash', 'hash_integridad',
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(LecturaPedidoListo)
+class LecturaPedidoListoAdmin(admin.ModelAdmin):
+    list_display = ('id', 'usuario', 'pedido', 'estacion', 'leida_en')
+    list_filter = ('estacion', 'leida_en')
+    search_fields = ('usuario__username', 'pedido__id')
+
+
+@admin.register(ConfiguracionBeneficioTrabajador)
+class ConfiguracionBeneficioTrabajadorAdmin(admin.ModelAdmin):
+    list_display = ('id', 'porcentaje_descuento', 'tope_diario_pedidos', 'actualizado_en', 'actualizado_por')
+    readonly_fields = ('actualizado_en', 'actualizado_por')
+
+    def has_add_permission(self, request):
+        return not ConfiguracionBeneficioTrabajador.objects.exists()
+
+    def save_model(self, request, obj, form, change):
+        obj.actualizado_por = request.user
+        super().save_model(request, obj, form, change)
+
 
 
 

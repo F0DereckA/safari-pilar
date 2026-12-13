@@ -38,36 +38,20 @@
                             </div>
                             <div class="safari-menu-text flex-grow-1 min-w-0">
                                 <span class="safari-menu-title">Vista General de Locales</span>
-                                <span class="safari-menu-desc">Supervisión consolidada de los 3 locales</span>
+                                <span class="safari-menu-desc">Supervisión consolidada de locales</span>
                             </div>
                         </a>
-                        <a class="dropdown-item safari-menu-item" href="{% url 'administrador_local' 1 %}">
-                            <div class="safari-menu-icon safari-icon-red flex-shrink-0 me-3">
-                                <i class="bi bi-shop"></i>
+                        {% for loc in locales_header|default:locales %}
+                        <a class="dropdown-item safari-menu-item" href="{% url 'administrador_local' loc.id %}">
+                            <div class="safari-menu-icon {% if forloop.counter == 1 %}safari-icon-red{% elif forloop.counter == 2 %}safari-icon-purple{% else %}safari-icon-yellow{% endif %} flex-shrink-0 me-3">
+                                <i class="bi {% if loc.tipo == 'Cafetería' %}bi-cup-hot{% elif loc.tipo == 'Kiosco' or loc.tipo == 'Barra' %}bi-cup-straw{% else %}bi-shop{% endif %}"></i>
                             </div>
                             <div class="safari-menu-text flex-grow-1 min-w-0">
-                                <span class="safari-menu-title">Restaurante Central Safari</span>
-                                <span class="safari-menu-desc">Cocina caliente y salón principal</span>
+                                <span class="safari-menu-title">{{ loc.nombre }}</span>
+                                <span class="safari-menu-desc">{{ loc.tipo|default:"Punto de Venta" }}</span>
                             </div>
                         </a>
-                        <a class="dropdown-item safari-menu-item" href="{% url 'administrador_local' 2 %}">
-                            <div class="safari-menu-icon safari-icon-purple flex-shrink-0 me-3">
-                                <i class="bi bi-cup-hot"></i>
-                            </div>
-                            <div class="safari-menu-text flex-grow-1 min-w-0">
-                                <span class="safari-menu-title">Cafetería & Pastelería La Selva</span>
-                                <span class="safari-menu-desc">Cafetería barista y repostería</span>
-                            </div>
-                        </a>
-                        <a class="dropdown-item safari-menu-item" href="{% url 'administrador_local' 3 %}">
-                            <div class="safari-menu-icon safari-icon-yellow flex-shrink-0 me-3">
-                                <i class="bi bi-cup-straw"></i>
-                            </div>
-                            <div class="safari-menu-text flex-grow-1 min-w-0">
-                                <span class="safari-menu-title">Barra Rápida & Kiosco Oasis</span>
-                                <span class="safari-menu-desc">Bebidas frías y snacks al paso</span>
-                            </div>
-                        </a>
+                        {% endfor %}
                         <div class="dropdown-divider my-2"></div>
                         <a class="dropdown-item safari-menu-item d-flex align-items-center {% if active_subclase == 'mesas' %}active-item{% endif %}" href="{% url 'administrador_mesas' %}">
                             <div class="safari-menu-icon safari-icon-red flex-shrink-0 me-3">
@@ -119,7 +103,7 @@
                             <div class="safari-menu-text flex-grow-1 min-w-0">
                                 <div class="safari-menu-title d-flex align-items-center gap-2">
                                     Promociones & Ofertas
-                                    <span class="badge bg-warning text-dark px-2 py-0.5 rounded-pill" style="font-size: 0.65rem;">Docente</span>
+                                    <span class="badge bg-warning text-dark px-2 py-0.5 rounded-pill" style="font-size: 0.65rem;">Central</span>
                                 </div>
                                 <span class="safari-menu-desc">Segunda unidad $1/$X, tarjetas y temporadas</span>
                             </div>
@@ -249,7 +233,7 @@
                                     <span class="badge bg-secondary text-white rounded-pill px-2" style="font-size: 0.65rem;">
                                         {{ a.punto_venta_origen.nombre }} &rarr; {{ a.punto_venta_destino.nombre }}
                                     </span>
-                                    <small class="text-muted" style="font-size: 0.7rem;">{{ a.creado_en|date:"H:i" }}</small>
+                                    <small class="text-muted" style="font-size: 0.7rem;">{{ a.fecha_hora|date:"H:i" }}</small>
                                 </div>
                                 <p class="mb-1 text-dark small">{{ a.motivo }}</p>
                                 <div class="d-flex justify-content-between align-items-center" style="font-size: 0.72rem;">
@@ -288,7 +272,7 @@
                 </button>
 
                 <!-- PRIVACIDAD ARCO -->
-                <a href="{% url 'mi_privacidad' %}" class="btn btn-outline-secondary btn-sm px-3 rounded-pill fw-bold d-none d-xl-inline-flex align-items-center" title="Mis Datos y Privacidad (ARCO)">
+                <a href="{% url 'mi_privacidad' %}" class="btn btn-outline-secondary btn-sm px-3 rounded-pill fw-bold d-none d-lg-inline-flex align-items-center" title="Mis Datos y Privacidad (ARCO)">
                     <i class="bi bi-person-lock me-1"></i> Privacidad
                 </a>
 
@@ -325,7 +309,7 @@
                     <button class="accordion-button py-2.5 px-3 {% if active_subclase not in 'general locales mesas' %}collapsed{% endif %} fw-bold small text-dark" type="button" data-bs-toggle="collapse" data-bs-target="#collapseMobileLocales" aria-expanded="{% if active_subclase in 'general locales mesas' %}true{% else %}false{% endif %}" aria-controls="collapseMobileLocales">
                         <i class="bi bi-building-fill text-danger me-2"></i> 1. Locales & Salón
                     </button>
-                </h2>
+                </h3>
                 <div id="collapseMobileLocales" class="accordion-collapse collapse {% if active_subclase in 'general locales mesas' %}show{% endif %}" aria-labelledby="headingMobileLocales" data-bs-parent="#accordionSafariMobile">
                     <div class="accordion-body p-2 bg-white d-flex flex-column gap-1">
                         <a class="dropdown-item safari-menu-item d-flex align-items-center py-2 px-2.5" href="{% url 'administrador' %}">
@@ -336,30 +320,16 @@
                                 <span class="safari-menu-title">Vista General de Locales</span>
                             </div>
                         </a>
-                        <a class="dropdown-item safari-menu-item d-flex align-items-center py-2 px-2.5" href="{% url 'administrador_local' 1 %}">
-                            <div class="safari-menu-icon safari-menu-icon-sm safari-icon-red flex-shrink-0 me-2.5">
-                                <i class="bi bi-shop"></i>
+                        {% for loc in locales_header|default:locales %}
+                        <a class="dropdown-item safari-menu-item d-flex align-items-center py-2 px-2.5" href="{% url 'administrador_local' loc.id %}">
+                            <div class="safari-menu-icon safari-menu-icon-sm {% if forloop.counter == 1 %}safari-icon-red{% elif forloop.counter == 2 %}safari-icon-purple{% else %}safari-icon-yellow{% endif %} flex-shrink-0 me-2.5">
+                                <i class="bi {% if loc.tipo == 'Cafetería' %}bi-cup-hot{% elif loc.tipo == 'Kiosco' or loc.tipo == 'Barra' %}bi-cup-straw{% else %}bi-shop{% endif %}"></i>
                             </div>
                             <div class="safari-menu-text flex-grow-1 min-w-0">
-                                <span class="safari-menu-title">Restaurante Central</span>
+                                <span class="safari-menu-title">{{ loc.nombre }}</span>
                             </div>
                         </a>
-                        <a class="dropdown-item safari-menu-item d-flex align-items-center py-2 px-2.5" href="{% url 'administrador_local' 2 %}">
-                            <div class="safari-menu-icon safari-menu-icon-sm safari-icon-purple flex-shrink-0 me-2.5">
-                                <i class="bi bi-cup-hot"></i>
-                            </div>
-                            <div class="safari-menu-text flex-grow-1 min-w-0">
-                                <span class="safari-menu-title">Cafetería La Selva</span>
-                            </div>
-                        </a>
-                        <a class="dropdown-item safari-menu-item d-flex align-items-center py-2 px-2.5" href="{% url 'administrador_local' 3 %}">
-                            <div class="safari-menu-icon safari-menu-icon-sm safari-icon-yellow flex-shrink-0 me-2.5">
-                                <i class="bi bi-cup-straw"></i>
-                            </div>
-                            <div class="safari-menu-text flex-grow-1 min-w-0">
-                                <span class="safari-menu-title">Kiosco Oasis</span>
-                            </div>
-                        </a>
+                        {% endfor %}
                         <a class="dropdown-item safari-menu-item d-flex align-items-center py-2 px-2.5" href="{% url 'administrador_mesas' %}">
                             <div class="safari-menu-icon safari-menu-icon-sm safari-icon-red flex-shrink-0 me-2.5">
                                 <i class="bi bi-grid-3x3-gap-fill"></i>
@@ -486,6 +456,7 @@
 </div>
 
 <!-- Script externo de control de cabecera y navegación fluida -->
-    <script src="{% static 'js/global/safari_sync.js' %}?v=20261201-r7"></script>
+<script src="{% static 'js/global/safari_utils.js' %}?v=20261213"></script>
+<script src="{% static 'js/global/safari_sync.js' %}?v=20261201-r7"></script>
 <script src="{% static 'js/administrador/admin_header.js' %}?v=3.5"></script>
 {% include 'ventas/acceso/include_cookie_banner.html' %}

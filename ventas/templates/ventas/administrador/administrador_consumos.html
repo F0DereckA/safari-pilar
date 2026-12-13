@@ -40,6 +40,7 @@
 
     <link rel="stylesheet" href="{% static 'css/administrador/consumos.css' %}?v=20261201-r7">
 
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 
 <body class="d-flex flex-column min-vh-100 bg-light">
@@ -310,35 +311,22 @@
 
                 </div>
 
+                {% if colaboradores_alto_riesgo > 0 %}
+                <div class="p-3 m-3 rounded-4 bg-danger bg-opacity-10 border border-danger border-opacity-25 d-flex align-items-center justify-content-between flex-wrap gap-2">
+                    <div class="d-flex align-items-center gap-2 text-danger">
+                        <i class="bi bi-shield-fill-exclamation fs-4"></i>
+                        <div>
+                            <strong class="d-block">Control Anti-Fraude Activo (Límite Máximo: $100.000 CLP):</strong>
+                            <small class="text-dark">Se detectaron <strong>{{ colaboradores_alto_riesgo }} colaborador(es)</strong> con deuda acumulada mayor a $60.000 CLP. El sistema bloquea nuevos fiados automáticamente si superan $100.000 CLP.</small>
+                        </div>
+                    </div>
+                    <span class="badge bg-danger rounded-pill px-3 py-2 fw-bold">Tope Automático de Seguridad</span>
+                </div>
+                {% endif %}
+
                 <div class="table-responsive">
 
                     <table class="table consumo-responsive-table table-hover align-middle mb-0">
-
-                        {% if colaboradores_alto_riesgo > 0 %}
-
-                        <div class="p-3 m-3 rounded-4 bg-danger bg-opacity-10 border border-danger border-opacity-25 d-flex align-items-center justify-content-between flex-wrap gap-2">
-
-                            <div class="d-flex align-items-center gap-2 text-danger">
-
-                                <i class="bi bi-shield-fill-exclamation fs-4"></i>
-
-                                <div>
-
-                                    <strong class="d-block">Control Anti-Fraude Activo (Límite Máximo: $100.000 CLP):</strong>
-
-                                    <small class="text-dark">Se detectaron <strong>{{ colaboradores_alto_riesgo }} colaborador(es)</strong> con deuda acumulada mayor a $60.000 CLP. El sistema bloquea nuevos fiados automáticamente si superan $100.000 CLP.</small>
-
-                                </div>
-
-                            </div>
-
-                            <span class="badge bg-danger rounded-pill px-3 py-2 fw-bold">Tope Automático de Seguridad</span>
-
-                        </div>
-
-                        {% endif %}
-
-
 
                         <thead class="table-light text-muted small text-uppercase">
 
@@ -486,7 +474,7 @@
 
                             <tr>
 
-                                <td colspan="6" class="text-center py-4 text-muted">
+                                <td colspan="7" class="text-center py-4 text-muted">
 
                                     No hay colaboradores registrados en el sistema.
 

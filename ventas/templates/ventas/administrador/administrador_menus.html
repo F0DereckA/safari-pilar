@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
 
     <link rel="stylesheet" href="{% static 'css/administrador/menus.css' %}">
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 <body class="d-flex flex-column min-vh-100">
 
@@ -104,7 +105,7 @@
                             <div class="mb-3">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <span class="fw-bold small text-dark">
-                                        <i class="bi bi-list-check text-warning-emphasis me-1" aria-hidden="true"></i>Productos en Carta ({{ m.productos.count }}):
+                                        <i class="bi bi-list-check text-warning-emphasis me-1" aria-hidden="true"></i>Productos en Carta ({{ m.productos.all|length }}):
                                     </span>
                                 </div>
                                 <div class="border rounded-3 p-2 bg-light" style="max-height: 200px; overflow-y: auto; border-color: var(--safari-cafe-pastel) !important;">

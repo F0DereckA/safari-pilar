@@ -1,5 +1,6 @@
+import datetime
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.utils import timezone
 from django.db import models
 from django.contrib.auth.models import User
@@ -83,10 +84,15 @@ class PerfilEmpleado(models.Model):
             self.save(update_fields=['intentos_fallidos', 'bloqueado_hasta'])
 
     def total_fiado_pendiente(self):
-        """Calcula el total acumulado pendiente de descuento por planilla (RF10.3)"""
+        """Calcula el total acumulado de FIADO pendiente de descuento por planilla (RF10.3)"""
+        if getattr(self, '_fiado_pendiente_cache', None) is not None:
+            return self._fiado_pendiente_cache
         from django.db.models import Sum
-        from decimal import Decimal
-        res = self.usuario.consumos_internos.filter(estado='REGISTRADO').aggregate(total=Sum('total'))['total']
+        from decimal import Decimal, ROUND_HALF_UP
+        res = self.usuario.consumos_internos.filter(
+            estado='REGISTRADO',
+            tipo_consumo='FIADO',
+        ).aggregate(total=Sum('total'))['total']
         return res or Decimal('0.00')
 
     def consentimiento_vigente(self):
@@ -144,6 +150,9 @@ class Jornada(models.Model):
         verbose_name = "Jornada"
         verbose_name_plural = "Jornadas"
         ordering = ['-fecha_hora_apertura']
+        indexes = [
+            models.Index(fields=['estado', 'fecha']),
+        ]
 
 
 # ==============================================================================
@@ -183,11 +192,14 @@ class PuntoVenta(models.Model):
         """
         from django.db.models import Q
         ProductoModel = self.productos_disponibles.model
-        return ProductoModel.objects.filter(
+        return ProductoModel.objects.exclude(pk__in=self.productos_pausados_kds()).filter(
             activo=True
         ).filter(
             Q(puntos_venta=self) | Q(menus__punto_venta=self, menus__activo=True)
         ).distinct()
+
+    def productos_pausados_kds(self):
+        return Producto.objects.filter(menus__punto_venta=self, menus__activo=False, menus__nombre=Menu.PAUSA_KDS).values_list('pk', flat=True)
 
     def __str__(self):
         return self.nombre
@@ -271,6 +283,10 @@ class Caja(models.Model):
         ordering = ['-fecha_hora_apertura']
         constraints = [
             models.UniqueConstraint(fields=['jornada', 'cajero'], name='unique_caja_por_cajero_jornada')
+        ]
+        indexes = [
+            models.Index(fields=['punto_venta', 'estado']),
+            models.Index(fields=['jornada', 'estado']),
         ]
 
 
@@ -362,10 +378,7 @@ class Producto(models.Model):
             return False
         if not punto_venta:
             return True
-        return (
-            self.puntos_venta.filter(id=punto_venta.id).exists() or
-            self.menus.filter(punto_venta=punto_venta, activo=True).exists()
-        )
+        return punto_venta.get_productos_disponibles().filter(pk=self.pk).exists()
 
     def to_mesero_dict(self):
         """
@@ -446,7 +459,8 @@ class Producto(models.Model):
             return total, ahorro, texto
 
         elif self.tipo_oferta == 'SEGUNDA_PCT':
-            pct = self.descuento_pct if self.descuento_pct > 0 else Decimal('50')
+            pct_raw = Decimal(str(self.descuento_pct or 0))
+            pct = min(max(pct_raw, Decimal('0')), Decimal('100')) if pct_raw > 0 else Decimal('50')
             precio_segunda = (p_base * (Decimal('100') - pct) / Decimal('100')).quantize(Decimal('1'))
             pares = cant // 2
             sobrante = cant % 2
@@ -456,7 +470,7 @@ class Producto(models.Model):
                 total = (pares_promo * (p_base + precio_segunda)) + (pares_normal * 2 * p_base) + (sobrante * p_base)
             else:
                 total = (pares * (p_base + precio_segunda)) + (sobrante * p_base)
-            ahorro = total_sin_promo - total
+            ahorro = max(Decimal('0'), total_sin_promo - total)
             texto = f"Promo 2da al {pct:,.0f}% aplicada" if pares > 0 else f"2da al {pct:,.0f}%"
             return total, ahorro, texto
 
@@ -495,7 +509,7 @@ class Producto(models.Model):
                 total = (pares_promo * (p_base + precio_segunda)) + (pares_normal * 2 * p_base) + (sobrante * p_base)
             else:
                 total = (pares * (p_base + precio_segunda)) + (sobrante * p_base)
-            ahorro = total_sin_promo - total
+            ahorro = max(Decimal('0'), total_sin_promo - total)
             texto = f"Promo 2da unidad a ${precio_segunda:,.0f} aplicada" if pares > 0 else f"2da unidad a ${precio_segunda:,.0f}"
             return total, ahorro, texto
 
@@ -506,13 +520,79 @@ class Producto(models.Model):
             return total, ahorro, texto
 
         elif self.tipo_oferta == 'DESCUENTO_PCT' and self.descuento_pct > 0:
-            factor = (Decimal('100') - self.descuento_pct) / Decimal('100')
-            total = cant * (p_base * factor)
-            ahorro = total_sin_promo - total
-            texto = f"{self.descuento_pct}% Descuento"
+            pct = min(max(Decimal(str(self.descuento_pct)), Decimal('0')), Decimal('100'))
+            factor = (Decimal('100') - pct) / Decimal('100')
+            total = max(Decimal('0'), (cant * (p_base * factor)).quantize(Decimal('1')))
+            ahorro = max(Decimal('0'), total_sin_promo - total)
+            texto = f"{pct}% Descuento"
             return total, ahorro, texto
 
         return total_sin_promo, Decimal('0'), ""
+
+    MODOS_DESCUENTO_TRABAJADOR = [
+        ('GLOBAL', 'Porcentaje Global Admin'),
+        ('PORCENTAJE', 'Porcentaje Específico (%)'),
+        ('PRECIO_FIJO', 'Precio Fijo Trabajador ($)'),
+        ('EXCLUIDO', 'Sin Descuento (100% Público)'),
+    ]
+    modo_descuento_trabajador = models.CharField(
+        max_length=15,
+        choices=MODOS_DESCUENTO_TRABAJADOR,
+        default='GLOBAL',
+        help_text="Regla de descuento para trabajadores en POS para este producto.",
+    )
+    descuento_trabajador_pct = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal('50.00'),
+        help_text="Porcentaje específico de descuento trabajador (0-100%) cuando modo es PORCENTAJE.",
+    )
+    precio_trabajador_fijo = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Precio trabajador fijo CLP (o por kilo en balanza) cuando modo es PRECIO_FIJO.",
+    )
+
+    def calcular_tarifa_trabajador(self, base_unit, base_sub, cant_dec, pct_global=Decimal('50.00'), es_balanza=False):
+        """Calcula (unitario_trab, subtotal_trab, aplico_descuento) sin superar nunca el precio público de la línea."""
+        modo = (self.modo_descuento_trabajador or 'GLOBAL').upper()
+        base_unit_dec = Decimal(base_unit)
+        base_sub_dec = Decimal(base_sub)
+        cant_d = Decimal(cant_dec) if Decimal(cant_dec) > 0 else Decimal('1')
+
+        if modo == 'EXCLUIDO':
+            return base_unit_dec, base_sub_dec, False
+
+        if modo == 'PRECIO_FIJO':
+            if self.precio_trabajador_fijo is None:
+                return base_unit_dec, base_sub_dec, False
+            fijo = Decimal(int(self.precio_trabajador_fijo))
+            if es_balanza:
+                precio_pub_kilo = Decimal(self.precio_base or 0)
+                if precio_pub_kilo > 0 and fijo < precio_pub_kilo:
+                    nuevo_sub = (base_sub_dec * (fijo / precio_pub_kilo)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+                else:
+                    nuevo_sub = base_sub_dec
+            else:
+                nuevo_unit = min(base_unit_dec, fijo)
+                nuevo_sub = (nuevo_unit * cant_d).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+            nuevo_unit = (nuevo_sub / cant_d).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+            return nuevo_unit, nuevo_sub, nuevo_sub < base_sub_dec
+
+        pct = Decimal(self.descuento_trabajador_pct if self.descuento_trabajador_pct is not None else 0) if modo == 'PORCENTAJE' else Decimal(pct_global)
+        pct = max(Decimal('0'), min(Decimal('100'), pct))
+        factor = (Decimal('100') - pct) / Decimal('100')
+        nuevo_sub = (base_sub_dec * factor).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        nuevo_unit = (nuevo_sub / cant_d).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        return nuevo_unit, nuevo_sub, nuevo_sub < base_sub_dec
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        super().clean()
+        if self.descuento_trabajador_pct is not None and (self.descuento_trabajador_pct < Decimal('0') or self.descuento_trabajador_pct > Decimal('100')):
+            raise ValidationError({'descuento_trabajador_pct': 'El porcentaje específico de trabajador debe estar entre 0 y 100.'})
+        if self.modo_descuento_trabajador == 'PRECIO_FIJO' and self.precio_trabajador_fijo is None:
+            raise ValidationError({'precio_trabajador_fijo': 'Debes indicar un precio fijo trabajador cuando el modo es PRECIO_FIJO.'})
 
     def __str__(self):
         if self.en_oferta:
@@ -533,6 +613,8 @@ class Producto(models.Model):
 # ==============================================================================
 class Menu(models.Model):
     """Menú asignado a un punto de venta que agrupa productos disponibles para la carta"""
+    # Lista inactiva por local: conserva las asignaciones de carta y venta directa.
+    PAUSA_KDS = '[KDS] Productos compartidos agotados'
     nombre = models.CharField(max_length=100)
     punto_venta = models.ForeignKey(PuntoVenta, on_delete=models.CASCADE, related_name='menus')
     productos = models.ManyToManyField(Producto, related_name='menus', blank=True)
@@ -552,6 +634,9 @@ class Menu(models.Model):
     class Meta:
         verbose_name = "Menú"
         verbose_name_plural = "Menús"
+        indexes = [
+            models.Index(fields=['punto_venta', 'activo']),
+        ]
 
 
 # ==============================================================================
@@ -808,21 +893,19 @@ class Venta(models.Model):
 
     def get_subtotal_consumo(self):
         """Retorna el subtotal de consumo en alimentos y bebidas (base imponible para IVA, sin propina y excluyendo abonos parciales ya emitidos)"""
-        detalles_sum = self.detalles.aggregate(models.Sum('subtotal'))['subtotal__sum']
-        if detalles_sum is not None:
-            abonado_previo = self.monto_abonado_parcial or Decimal('0.00')
-            return max(Decimal('0'), detalles_sum - abonado_previo)
-        return max(Decimal('0'), (self.total_sin_redondeo or self.total) - self.propina)
+        # Los registros antiguos pueden tener total_sin_redondeo en su valor por defecto (0).
+        antes_de_redondeo = self.total_sin_redondeo or (self.total - self.redondeo_ley_20956)
+        return max(Decimal('0'), antes_de_redondeo - self.propina)
 
     def get_monto_neto(self):
         """Retorna el monto neto (afecto a IVA 19%) derivado estrictamente de los productos consumidos"""
-        subtotal = self.get_subtotal_consumo()
-        return round(subtotal / Decimal('1.19'), 2)
+        from .utils import desglosar_consumo_con_iva
+        return desglosar_consumo_con_iva(self.get_subtotal_consumo())[0]
 
     def get_monto_iva(self):
         """Retorna el IVA 19% calculado exclusivamente sobre el consumo gastronómico (la propina está 100% exenta)"""
-        subtotal = self.get_subtotal_consumo()
-        return round(subtotal * Decimal('19') / Decimal('119'), 0)
+        from .utils import desglosar_consumo_con_iva
+        return desglosar_consumo_con_iva(self.get_subtotal_consumo())[1]
 
     def __str__(self):
         return f"Venta #{self.id} (${self.total:,.0f}) - {self.get_modalidad_display()}"
@@ -881,6 +964,9 @@ class DetalleVenta(models.Model):
     class Meta:
         verbose_name = "Detalle de Venta"
         verbose_name_plural = "Detalles de Venta"
+        indexes = [
+            models.Index(fields=['es_precio_especial']),
+        ]
 
 
 # ==============================================================================
@@ -959,7 +1045,11 @@ class Pedido(models.Model):
         if not self.pk:
             return None
         try:
-            entrega = self.entregas.order_by('id').first()
+            entregas_cache = getattr(self, '_prefetched_objects_cache', None)
+            if entregas_cache and 'entregas' in entregas_cache:
+                entrega = min(entregas_cache['entregas'], key=lambda e: e.id, default=None)
+            else:
+                entrega = self.entregas.order_by('id').first()
             return entrega.fecha_hora_entrega if entrega else None
         except Exception:
             return None
@@ -1366,6 +1456,9 @@ class Entrega(models.Model):
         verbose_name = "Entrega de Pedido"
         verbose_name_plural = "Entregas de Pedidos"
         ordering = ['-fecha_hora_entrega']
+        indexes = [
+            models.Index(fields=['fecha_hora_entrega']),
+        ]
 
 
 # ==============================================================================
@@ -1396,7 +1489,8 @@ class ConsumoInterno(models.Model):
     fecha_hora_descuento = models.DateTimeField(null=True, blank=True)
 
     def recalcular_total(self):
-        total_calc = sum(d.subtotal for d in self.detalles.all())
+        from django.db.models import Sum
+        total_calc = self.detalles.aggregate(total=Sum('subtotal'))['total'] or Decimal('0.00')
         self.total = total_calc
         self.save(update_fields=['total'])
         return self.total
@@ -1409,6 +1503,10 @@ class ConsumoInterno(models.Model):
         verbose_name = "Consumo Interno"
         verbose_name_plural = "Consumos Internos"
         ordering = ['-fecha_hora']
+        indexes = [
+            models.Index(fields=['empleado', 'estado', 'tipo_consumo']),
+            models.Index(fields=['fecha_hora', 'estado']),
+        ]
 
 
 # ==============================================================================
@@ -1452,6 +1550,9 @@ class AlertaTraslado(models.Model):
         verbose_name = "Alerta de Traslado"
         verbose_name_plural = "Alertas de Traslado"
         ordering = ['-fecha_hora']
+        indexes = [
+            models.Index(fields=['leida', 'fecha_hora']),
+        ]
 
 # ==============================================================================
 # 19. CONVENIOS Y PASES HUESPEDES (CABANAS, DESAYUNO INCLUIDO Y DESCUENTOS QR)
@@ -1526,6 +1627,9 @@ class ConsumoHuesped(models.Model):
         verbose_name = "Consumo de Huesped"
         verbose_name_plural = "Consumos de Huespedes"
         ordering = ['-fecha_hora']
+        indexes = [
+            models.Index(fields=['convenio', 'fecha_hora']),
+        ]
 
 
 # ==============================================================================
@@ -1569,32 +1673,124 @@ class OfertaTemporada(models.Model):
     producto_especifico = models.ForeignKey('Producto', on_delete=models.SET_NULL, null=True, blank=True, related_name='ofertas_asociadas', help_text="Producto específico si aplica")
     creada_en = models.DateTimeField(auto_now_add=True)
 
-    def es_vigente(self):
-        hoy = timezone.now().date()
+    def es_vigente(self, ahora=None):
         if not self.activa:
             return False
-        if not (self.fecha_inicio <= hoy <= self.fecha_fin):
+        if ahora is None:
+            ahora_local = timezone.localtime()
+        elif timezone.is_aware(ahora):
+            ahora_local = timezone.localtime(ahora)
+        else:
+            ahora_local = ahora
+
+        hoy = ahora_local.date()
+        f_ini = self.fecha_inicio.date() if isinstance(self.fecha_inicio, datetime.datetime) else self.fecha_inicio
+        f_fin = self.fecha_fin.date() if isinstance(self.fecha_fin, datetime.datetime) else self.fecha_fin
+        if not (f_ini <= hoy <= f_fin):
             return False
         if self.limite_usos > 0 and self.usos_actuales >= self.limite_usos:
             return False
+
+        dias_raw = (self.dias_aplicables or '').strip().upper()
+        if dias_raw and dias_raw != 'TODOS':
+            mapa_dias = {
+                0: {'LUN', 'LUNES', 'MON', 'MONDAY', '0'},
+                1: {'MAR', 'MARTES', 'TUE', 'TUESDAY', '1'},
+                2: {'MIE', 'MIÉ', 'MIERCOLES', 'MIÉRCOLES', 'WED', 'WEDNESDAY', '2'},
+                3: {'JUE', 'JUEVES', 'THU', 'THURSDAY', '3'},
+                4: {'VIE', 'VIERNES', 'FRI', 'FRIDAY', '4'},
+                5: {'SAB', 'SÁB', 'SABADO', 'SÁBADO', 'SAT', 'SATURDAY', '5'},
+                6: {'DOM', 'DOMINGO', 'SUN', 'SUNDAY', '6'},
+            }
+            tokens = {t.strip() for t in dias_raw.replace(';', ',').split(',') if t.strip()}
+            if tokens and not (tokens & mapa_dias[hoy.weekday()]):
+                return False
+
+        if self.hora_inicio is not None or self.hora_fin is not None:
+            hora_actual = ahora_local.time()
+            if self.hora_inicio is not None and self.hora_fin is not None:
+                if self.hora_inicio <= self.hora_fin:
+                    if not (self.hora_inicio <= hora_actual <= self.hora_fin):
+                        return False
+                else:
+                    if not (hora_actual >= self.hora_inicio or hora_actual <= self.hora_fin):
+                        return False
+            elif self.hora_inicio is not None and hora_actual < self.hora_inicio:
+                return False
+            elif self.hora_fin is not None and hora_actual > self.hora_fin:
+                return False
+
         return True
 
-    def calcular_descuento(self, total_monto, medio_pago='TODOS'):
-        """Calcula el descuento aplicable a un monto dado respetando topes y medios de pago"""
+    def _monto_objetivo_por_alcance(self, total_monto, items=None, producto=None, categoria=None):
+        """Determina el monto elegible considerando producto_especifico y categoria_aplicable si están poblados."""
+        if not self.producto_especifico_id and not self.categoria_aplicable_id:
+            return total_monto
+
+        if items is not None:
+            monto_elegible = Decimal('0')
+            for item in items:
+                if isinstance(item, dict):
+                    prod = item.get('producto')
+                    prod_id = item.get('producto_id') or getattr(prod, 'id', None)
+                    cat = item.get('categoria')
+                    cat_id = item.get('categoria_id') or getattr(cat, 'id', None) or getattr(prod, 'categoria_id', None)
+                    sub = item.get('subtotal')
+                    if sub is None:
+                        precio = Decimal(str(item.get('precio_aplicado', item.get('precio', 0)) or 0))
+                        cant = Decimal(str(item.get('cantidad', 1) or 0))
+                        sub = precio * cant
+                else:
+                    prod = getattr(item, 'producto', None)
+                    prod_id = getattr(item, 'producto_id', None) or getattr(prod, 'id', None)
+                    cat = getattr(item, 'categoria', None)
+                    cat_id = getattr(item, 'categoria_id', None) or getattr(cat, 'id', None) or getattr(prod, 'categoria_id', None)
+                    sub = getattr(item, 'subtotal', None)
+                    if sub is None:
+                        precio = Decimal(str(getattr(item, 'precio_aplicado', getattr(item, 'precio', 0)) or 0))
+                        cant = Decimal(str(getattr(item, 'cantidad', 1) or 0))
+                        sub = precio * cant
+
+                if self.producto_especifico_id and prod_id != self.producto_especifico_id:
+                    continue
+                if self.categoria_aplicable_id and cat_id != self.categoria_aplicable_id:
+                    continue
+                monto_elegible += Decimal(str(sub or 0))
+            return min(max(Decimal('0'), monto_elegible), total_monto)
+
+        if producto is not None or categoria is not None:
+            prod_id = getattr(producto, 'id', producto) if producto is not None else None
+            cat_id = getattr(categoria, 'id', categoria) if categoria is not None else getattr(producto, 'categoria_id', None)
+            if self.producto_especifico_id and prod_id != self.producto_especifico_id:
+                return Decimal('0')
+            if self.categoria_aplicable_id and cat_id != self.categoria_aplicable_id:
+                return Decimal('0')
+            return total_monto
+
+        return Decimal('0')
+
+    def calcular_descuento(self, total_monto, medio_pago='TODOS', items=None, producto=None, categoria=None):
+        """Calcula el descuento aplicable a un monto dado respetando topes, medios de pago y alcance"""
         if not self.es_vigente():
             return Decimal('0')
         if self.medio_pago_requerido != 'TODOS' and medio_pago != 'TODOS' and self.medio_pago_requerido != medio_pago:
             return Decimal('0')
-        if self.monto_minimo_compra > 0 and total_monto < self.monto_minimo_compra:
+        total_dec = Decimal(str(total_monto or 0))
+        if self.monto_minimo_compra > 0 and total_dec < self.monto_minimo_compra:
             return Decimal('0')
-        
+
+        monto_objetivo = self._monto_objetivo_por_alcance(total_dec, items=items, producto=producto, categoria=categoria)
+        if monto_objetivo <= 0:
+            return Decimal('0')
+
+        pct = min(max(Decimal(str(self.descuento_porcentaje or 0)), Decimal('0')), Decimal('100'))
         descuento = Decimal('0')
-        if self.descuento_porcentaje > 0:
-            descuento = total_monto * (self.descuento_porcentaje / Decimal('100'))
-        
+        if pct > 0:
+            descuento = (monto_objetivo * (pct / Decimal('100'))).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
         if self.tope_descuento_clp > 0 and descuento > self.tope_descuento_clp:
             descuento = self.tope_descuento_clp
-        return descuento
+        return min(max(Decimal('0'), descuento), monto_objetivo)
 
     def __str__(self):
         estado = "ACTIVA" if self.activa else "INACTIVA"
@@ -1604,6 +1800,9 @@ class OfertaTemporada(models.Model):
         verbose_name = "Oferta de Temporada"
         verbose_name_plural = "Ofertas de Temporada"
         ordering = ['-fecha_inicio']
+        indexes = [
+            models.Index(fields=['activa', 'fecha_inicio', 'fecha_fin']),
+        ]
 
 
 # ==============================================================================
@@ -1839,3 +2038,54 @@ class LecturaPedidoListo(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['usuario', 'pedido', 'estacion'], name='unique_lectura_pedido_estacion')]
+
+
+class ConfiguracionBeneficioTrabajador(models.Model):
+    """Configuración global vigente de tarifa y tope diario para descuento a trabajadores en POS."""
+    porcentaje_descuento = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal('50.00'),
+        help_text="Porcentaje de descuento global por defecto para trabajadores (0-100%).",
+    )
+    tope_diario_pedidos = models.PositiveIntegerField(
+        default=2,
+        help_text="Máximo de pedidos con descuento trabajador permitidos por persona en el día.",
+    )
+    actualizado_en = models.DateTimeField(auto_now=True)
+    actualizado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='configuraciones_beneficio_trabajador',
+    )
+
+    @classmethod
+    def obtener_vigente(cls):
+        """Retorna el registro singleton vigente o lo crea con los valores por defecto (50% y tope 2)."""
+        obj = cls.objects.order_by('id').first()
+        if obj is None:
+            obj, _ = cls.objects.get_or_create(
+                id=1,
+                defaults={
+                    'porcentaje_descuento': Decimal('50.00'),
+                    'tope_diario_pedidos': 2,
+                },
+            )
+        return obj
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        super().clean()
+        if self.porcentaje_descuento is None or self.porcentaje_descuento < Decimal('0') or self.porcentaje_descuento > Decimal('100'):
+            raise ValidationError({'porcentaje_descuento': 'El porcentaje global debe estar entre 0% y 100%.'})
+        if not self.tope_diario_pedidos or not (1 <= int(self.tope_diario_pedidos) <= 50):
+            raise ValidationError({'tope_diario_pedidos': 'El tope diario debe estar entre 1 y 50 pedidos.'})
+
+    def __str__(self):
+        return f"Tarifa Trabajador {self.porcentaje_descuento}% (Tope {self.tope_diario_pedidos}/día)"
+
+    class Meta:
+        verbose_name = "Configuración Beneficio Trabajador"
+        verbose_name_plural = "Configuración Beneficio Trabajador"

@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
 
     <link rel="stylesheet" href="{% static 'css/administrador/mesas.css' %}">
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 <body class="d-flex flex-column min-vh-100">
 
@@ -163,7 +164,7 @@
             <!-- Listado de Mesas -->
             <div class="row g-3">
                 {% for m in mesas %}
-                <div class="col-sm-6 col-md-4 col-xl-3">
+                <div class="col-sm-6 col-md-4 col-xl-3 mesa-item" data-local="{{ m.punto_venta.nombre }}" data-estado="{{ m.estado }}">
                     <div class="mesa-card p-3 h-100 d-flex flex-column justify-content-between">
                         <div>
                             <!-- Encabezado de la tarjeta -->

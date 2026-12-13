@@ -44,9 +44,10 @@
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 
-<body class="d-flex flex-column min-vh-100">
+<body class="d-flex flex-column min-vh-100" data-safari-custom-sync="true">
 
 
 
@@ -552,7 +553,7 @@
 
     <!-- SECCIONES DE INTELIGENCIA DE NEGOCIO: RANKING DE PRODUCTOS Y AUDITORÍA DE TIEMPOS  -->
 
-    <div class="row g-4 mb-4">
+    <div class="row g-4 mb-4" id="seccionTablasInferioresDashboard">
 
         
 
@@ -922,11 +923,11 @@
 
                                 <label for="inputFechaDia" class="form-label small fw-bold text-dark mb-1">
 
-                                    Seleccionar Día (Rango de 15 meses: Julio 2025 - Octubre 2026):
+                                    Seleccionar Día (Fecha histórica / personalizada):
 
                                 </label>
 
-                                <input type="date" class="form-control rounded-3" id="inputFechaDia" name="fecha" min="2025-07-01" max="2026-10-31" value="2026-10-31">
+                                <input type="date" class="form-control rounded-3" id="inputFechaDia" name="fecha" min="2024-01-01" max="{{ hoy_iso }}" value="{{ hoy_iso }}">
 
                             </div>
 
@@ -944,37 +945,11 @@
 
                                 <select class="form-select rounded-3" id="selectMesEspecifico" name="mes">
 
-                                    <option value="2026-10" selected>Octubre 2026 (Actual)</option>
-
-                                    <option value="2026-09">Septiembre 2026</option>
-
-                                    <option value="2026-08">Agosto 2026</option>
-
-                                    <option value="2026-07">Julio 2026</option>
-
-                                    <option value="2026-06">Junio 2026</option>
-
-                                    <option value="2026-05">Mayo 2026</option>
-
-                                    <option value="2026-04">Abril 2026</option>
-
-                                    <option value="2026-03">Marzo 2026</option>
-
-                                    <option value="2026-02">Febrero 2026</option>
-
-                                    <option value="2026-01">Enero 2026</option>
-
-                                    <option value="2025-12">Diciembre 2025</option>
-
-                                    <option value="2025-11">Noviembre 2025</option>
-
-                                    <option value="2025-10">Octubre 2025</option>
-
-                                    <option value="2025-09">Septiembre 2025</option>
-
-                                    <option value="2025-08">Agosto 2025</option>
-
-                                    <option value="2025-07">Julio 2025</option>
+                                    {% for m in meses_exportacion %}
+                                    <option value="{{ m.valor }}" {% if forloop.first %}selected{% endif %}>{{ m.etiqueta }}</option>
+                                    {% empty %}
+                                    <option value="{{ hoy_iso|slice:':7' }}" selected>{{ hoy_iso|slice:':7' }} (Actual)</option>
+                                    {% endfor %}
 
                                 </select>
 
@@ -1144,7 +1119,7 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
-    <script id="chartDataJson" type="application/json">{{ chart_data_json|safe }}</script>
+    {{ chart_data|json_script:"chartDataJson" }}
 
 
 

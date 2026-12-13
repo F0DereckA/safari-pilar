@@ -263,13 +263,17 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     // 5. Inicializar toasts automáticos en la esquina
-    document.querySelectorAll('.toast-container .toast').forEach(function (el) {
-        if (typeof bootstrap !== 'undefined' && bootstrap.Toast) {
-            const toast = new bootstrap.Toast(el, { delay: 4500 });
-            toast.show();
-            setTimeout(function () {
-                try { toast.hide(); } catch (e) {}
-            }, 4500);
-        }
-    });
+    if (typeof window !== 'undefined' && window.SafariUtils && typeof window.SafariUtils.initToasts === 'function') {
+        window.SafariUtils.initToasts({ delay: 4500 });
+    } else {
+        document.querySelectorAll('.toast-container .toast').forEach(function (el) {
+            if (typeof bootstrap !== 'undefined' && bootstrap.Toast) {
+                const toast = new bootstrap.Toast(el, { delay: 4500 });
+                toast.show();
+                setTimeout(function () {
+                    try { toast.hide(); } catch (e) {}
+                }, 4500);
+            }
+        });
+    }
 });

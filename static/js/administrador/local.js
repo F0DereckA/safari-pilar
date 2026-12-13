@@ -1,7 +1,21 @@
 function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text || '';
-    return div.innerHTML;
+    if (window.SafariUtils && typeof window.SafariUtils.escapeHtml === 'function') {
+        return window.SafariUtils.escapeHtml(text);
+    }
+    return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatearMonedaLocal(val) {
+    if (window.SafariUtils && typeof window.SafariUtils.formatearMoneda === 'function') {
+        return window.SafariUtils.formatearMoneda(val);
+    }
+    const num = Number(val);
+    return '$' + Math.round(Number.isFinite(num) ? num : 0).toLocaleString('es-CL');
 }
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -109,6 +123,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
 
         const estBadge = document.getElementById('mdlTicketEstadoBadge');
+        estBadge.style.backgroundColor = '';
         if (estado === 'En Cocina') {
             estBadge.className = 'badge bg-danger text-white';
             estBadge.innerHTML = '<i class="bi bi-fire me-1"></i>' + estado;
@@ -148,8 +163,8 @@ document.addEventListener('DOMContentLoaded', function () {
                         ${notaHtml}
                     </td>
                     <td>${destBadge}</td>
-                    <td class="text-end text-muted">$${(it.precio || 0).toLocaleString('es-CL')}</td>
-                    <td class="text-end fw-bold text-dark">$${(it.subtotal || (it.cantidad * it.precio) || 0).toLocaleString('es-CL')}</td>
+                    <td class="text-end text-muted">${formatearMonedaLocal(it.precio || 0)}</td>
+                    <td class="text-end fw-bold text-dark">${formatearMonedaLocal(it.subtotal || (it.cantidad * it.precio) || 0)}</td>
                 `;
                 tbody.appendChild(tr);
             });

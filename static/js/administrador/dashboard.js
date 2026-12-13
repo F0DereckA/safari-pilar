@@ -1,32 +1,67 @@
 // Carga de datos 100% reales desde el servidor Django (RF18 - Cero Mocks)
-const chartDataRaw = document.getElementById('chartDataJson');
-const chartDataServer = chartDataRaw ? JSON.parse(chartDataRaw.textContent) : { meses: {}, dias: {}, horas: {} };
-
-const data15Meses = {
-    labels: (chartDataServer.meses && chartDataServer.meses.labels && chartDataServer.meses.labels.length) ? chartDataServer.meses.labels : ["Sin datos"],
-    ventas: (chartDataServer.meses && chartDataServer.meses.ventas && chartDataServer.meses.ventas.length) ? chartDataServer.meses.ventas : [0],
-    ganancias: (chartDataServer.meses && chartDataServer.meses.ganancias && chartDataServer.meses.ganancias.length) ? chartDataServer.meses.ganancias : [0],
-    unidad: "CLP"
-};
-
-const dataPorDia = {
-    labels: (chartDataServer.dias && chartDataServer.dias.labels && chartDataServer.dias.labels.length) ? chartDataServer.dias.labels : ["Sin datos"],
-    ventas: (chartDataServer.dias && chartDataServer.dias.ventas && chartDataServer.dias.ventas.length) ? chartDataServer.dias.ventas : [0],
-    ganancias: (chartDataServer.dias && chartDataServer.dias.ganancias && chartDataServer.dias.ganancias.length) ? chartDataServer.dias.ganancias : [0],
-    unidad: "CLP"
-};
-
-const dataPorHora = {
-    labels: (chartDataServer.horas && chartDataServer.horas.labels && chartDataServer.horas.labels.length) ? chartDataServer.horas.labels : ["Sin datos"],
-    ventas: (chartDataServer.horas && chartDataServer.horas.ventas && chartDataServer.horas.ventas.length) ? chartDataServer.horas.ventas : [0],
-    ganancias: (chartDataServer.horas && chartDataServer.horas.ganancias && chartDataServer.horas.ganancias.length) ? chartDataServer.horas.ganancias : [0],
-    unidad: "CLP"
-};
+let chartDataServer = { meses: {}, dias: {}, horas: {} };
+let data15Meses = { labels: ["Sin datos"], ventas: [0], ganancias: [0], unidad: "CLP" };
+let dataPorDia = { labels: ["Sin datos"], ventas: [0], ganancias: [0], unidad: "CLP" };
+let dataPorHora = { labels: ["Sin datos"], ventas: [0], ganancias: [0], unidad: "CLP" };
 
 let currentChart = null;
+let donutChart = null;
+let timeframeActual = 'mes';
 
-function formatearMoneda(val, unidad) {
-    return '$' + Math.round(val).toLocaleString('es-CL');
+function hidratarDatosChart(rootDoc) {
+    const docRef = rootDoc || document;
+    const rawEl = docRef.getElementById('chartDataJson');
+    if (!rawEl) return false;
+    try {
+        chartDataServer = JSON.parse(rawEl.textContent) || { meses: {}, dias: {}, horas: {} };
+    } catch (_err) {
+        return false;
+    }
+
+    if (docRef !== document) {
+        const currentJsonEl = document.getElementById('chartDataJson');
+        if (currentJsonEl) {
+            currentJsonEl.textContent = rawEl.textContent;
+        }
+    }
+
+    data15Meses = {
+        labels: (chartDataServer.meses && chartDataServer.meses.labels && chartDataServer.meses.labels.length) ? chartDataServer.meses.labels : ["Sin datos"],
+        ventas: (chartDataServer.meses && chartDataServer.meses.ventas && chartDataServer.meses.ventas.length) ? chartDataServer.meses.ventas : [0],
+        ganancias: (chartDataServer.meses && chartDataServer.meses.ganancias && chartDataServer.meses.ganancias.length) ? chartDataServer.meses.ganancias : [0],
+        unidad: "CLP"
+    };
+
+    dataPorDia = {
+        labels: (chartDataServer.dias && chartDataServer.dias.labels && chartDataServer.dias.labels.length) ? chartDataServer.dias.labels : ["Sin datos"],
+        ventas: (chartDataServer.dias && chartDataServer.dias.ventas && chartDataServer.dias.ventas.length) ? chartDataServer.dias.ventas : [0],
+        ganancias: (chartDataServer.dias && chartDataServer.dias.ganancias && chartDataServer.dias.ganancias.length) ? chartDataServer.dias.ganancias : [0],
+        unidad: "CLP"
+    };
+
+    dataPorHora = {
+        labels: (chartDataServer.horas && chartDataServer.horas.labels && chartDataServer.horas.labels.length) ? chartDataServer.horas.labels : ["Sin datos"],
+        ventas: (chartDataServer.horas && chartDataServer.horas.ventas && chartDataServer.horas.ventas.length) ? chartDataServer.horas.ventas : [0],
+        ganancias: (chartDataServer.horas && chartDataServer.horas.ganancias && chartDataServer.horas.ganancias.length) ? chartDataServer.horas.ganancias : [0],
+        unidad: "CLP"
+    };
+    return true;
+}
+
+hidratarDatosChart(document);
+
+function formatearMoneda(val, _unidad) {
+    if (window.SafariUtils && typeof window.SafariUtils.formatearMoneda === 'function') {
+        return window.SafariUtils.formatearMoneda(val);
+    }
+    const num = Number(val);
+    return '$' + Math.round(Number.isFinite(num) ? num : 0).toLocaleString('es-CL');
+}
+
+function obtenerDataTemporalidad(tipo) {
+    if (tipo === 'hora') return dataPorHora;
+    if (tipo === 'dia') return dataPorDia;
+    return data15Meses;
 }
 
 function renderizarChart(tipo) {
@@ -164,6 +199,7 @@ function renderizarChart(tipo) {
 
 // Alternar temporalidad
 function cambiarTemporalidad(tipo) {
+    timeframeActual = tipo;
     document.querySelectorAll('.btn-timeframe').forEach(b => {
         b.classList.remove('active');
         b.setAttribute('aria-pressed', 'false');
@@ -218,10 +254,15 @@ function actualizarControlesRango() {
 function renderizarDonutMediosPago() {
     const canvas = document.getElementById('mediosPagoDonutChart');
     if (!canvas) return;
+    if (donutChart) {
+        donutChart.destroy();
+        donutChart = null;
+    }
     const ctx = canvas.getContext('2d');
     const mpData = (chartDataServer && chartDataServer.medios_pago) ? chartDataServer.medios_pago : null;
 
     if (!mpData || !mpData.labels || mpData.labels.length === 0 || (mpData.totales.length === 1 && mpData.totales[0] === 0)) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.font = '13px Nunito, sans-serif';
         ctx.fillStyle = '#9ca3af';
         ctx.textAlign = 'center';
@@ -237,7 +278,7 @@ function renderizarDonutMediosPago() {
         '#ef4444'  // Otro
     ];
 
-    new Chart(ctx, {
+    donutChart = new Chart(ctx, {
         type: 'doughnut',
         data: {
             labels: mpData.labels,
@@ -267,7 +308,7 @@ function renderizarDonutMediosPago() {
                             const val = context.parsed;
                             const total = context.dataset.data.reduce((a, b) => a + b, 0);
                             const pct = total > 0 ? ((val / total) * 100).toFixed(1) : 0;
-                            return ` ${context.label}: $${Math.round(val).toLocaleString('es-CL')} (${pct}%)`;
+                            return ` ${context.label}: ${formatearMoneda(val)} (${pct}%)`;
                         }
                     }
                 }
@@ -275,6 +316,20 @@ function renderizarDonutMediosPago() {
             cutout: '62%'
         }
     });
+}
+
+function actualizarGraficosDesdeServidor(doc) {
+    if (!hidratarDatosChart(doc)) return;
+    if (currentChart) {
+        const dataSelected = obtenerDataTemporalidad(timeframeActual);
+        currentChart.data.labels = dataSelected.labels;
+        currentChart.data.datasets[0].data = dataSelected.ventas;
+        currentChart.data.datasets[1].data = dataSelected.ganancias;
+        currentChart.update('none');
+    } else {
+        renderizarChart(timeframeActual);
+    }
+    renderizarDonutMediosPago();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -311,14 +366,25 @@ async function autoSincronizarDashboard() {
     }
     sincDashboard = true;
     const scrollPos = window.scrollY;
+    const fetchFn = window.SafariSync?.fetch || fetch;
+    const buildSignal = () => (
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(12000)
+            : undefined
+    );
 
     try {
         let debeRecargarDom = false;
+        let versionPendiente = null;
         try {
-            const deltaResp = await fetch('/api/sincronizacion/estado/?zona=ADMIN', {
+            const deltaOpts = {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
                 priority: 'low',
-            });
+            };
+            const deltaSignal = buildSignal();
+            if (deltaSignal) deltaOpts.signal = deltaSignal;
+
+            const deltaResp = await fetchFn('/api/sincronizacion/estado/?zona=ADMIN', deltaOpts);
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
                 if (delta.ok) {
@@ -329,7 +395,7 @@ async function autoSincronizarDashboard() {
                     if (ultimaVersionDeltaDashboard === delta.version) {
                         return; // Cero consultas BI si no hay nuevas ventas/pedidos
                     }
-                    ultimaVersionDeltaDashboard = delta.version;
+                    versionPendiente = delta.version;
                     debeRecargarDom = true;
                 }
             }
@@ -339,27 +405,65 @@ async function autoSincronizarDashboard() {
 
         if (!debeRecargarDom) return;
 
-        const resp = await fetch(window.location.href, {
+        const htmlOpts = {
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
             priority: 'low',
-        });
+        };
+        const htmlSignal = buildSignal();
+        if (htmlSignal) htmlOpts.signal = htmlSignal;
+
+        const resp = await fetchFn(window.location.href, htmlOpts);
         if (!resp.ok) return;
         const html = await resp.text();
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
+        if (!doc.getElementById('contenedorDashboardKPIs')) return;
 
-        const nuevoKPI = doc.getElementById('contenedorDashboardKPIs');
-        const actualKPI = document.getElementById('contenedorDashboardKPIs');
-        if (nuevoKPI && actualKPI && nuevoKPI.innerHTML.trim() !== actualKPI.innerHTML.trim()) {
-            actualKPI.innerHTML = nuevoKPI.innerHTML;
+        ['contenedorDashboardKPIs', 'seccionTablaMeses'].forEach(id => {
+            const nuevoEl = doc.getElementById(id);
+            const actualEl = document.getElementById(id);
+            if (nuevoEl && actualEl && nuevoEl.innerHTML.trim() !== actualEl.innerHTML.trim()) {
+                actualEl.innerHTML = nuevoEl.innerHTML;
+            }
+        });
+
+        const nuevoInferior = doc.getElementById('seccionTablasInferioresDashboard');
+        const actualInferior = document.getElementById('seccionTablasInferioresDashboard');
+        if (nuevoInferior && actualInferior && nuevoInferior.innerHTML.trim() !== actualInferior.innerHTML.trim()) {
+            if (donutChart) {
+                donutChart.destroy();
+                donutChart = null;
+            }
+            actualInferior.innerHTML = nuevoInferior.innerHTML;
+        }
+
+        const nextBell = doc.getElementById('contenedorAlertasAdmin');
+        const currentBell = document.getElementById('contenedorAlertasAdmin');
+        const bellAbierto = Boolean(currentBell && currentBell.querySelector('.dropdown-menu.show'));
+        if (nextBell && currentBell && !bellAbierto) {
+            currentBell.innerHTML = nextBell.innerHTML;
+        }
+
+        actualizarGraficosDesdeServidor(doc);
+        if (versionPendiente !== null && !bellAbierto) {
+            ultimaVersionDeltaDashboard = versionPendiente;
         }
         window.scrollTo(0, scrollPos);
-    } catch (e) {
+    } catch (_e) {
     } finally {
         sincDashboard = false;
         programarSyncDashboard();
     }
 }
+
+document.addEventListener('hidden.bs.dropdown', (e) => {
+    if (e.target && e.target.closest && e.target.closest('#contenedorAlertasAdmin')) {
+        autoSincronizarDashboard();
+    }
+});
+document.addEventListener('safari:alertas-leidas', () => {
+    autoSincronizarDashboard();
+});
 
 programarSyncDashboard(4000);
 

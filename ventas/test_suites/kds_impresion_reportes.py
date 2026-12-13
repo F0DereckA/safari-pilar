@@ -451,6 +451,46 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
             contexto="Panel Mesero con audio y alertas accesibles",
         )
 
+    def test_estacion_cancelada_no_impide_entrega_y_anular_cancela_ambas_estaciones(self):
+        _, caja = self.abrir_jornada_y_caja(self.pv_central, self.cajero_user, self.admin_user)
+        items = [(self.prod_cocina, 1, None), (self.prod_barra, 1, None)]
+        _, pedido = self._crear_comanda(caja, self.mesa_m1, items)
+        self.client.force_login(self.cocinero_user)
+        for estacion, estado in [('COCINA', 'CANCELADO'), ('BARRA', 'EN_PREPARACION'), ('BARRA', 'LISTO'), ('BARRA', 'ENTREGADO')]:
+            r = self.client.post(reverse('cambiar_estado_pedido'), {'pedido_id': pedido.pk, 'estacion': estacion,
+                                 'nuevo_estado': estado}, HTTP_ACCEPT='application/json')
+            self.assertEqual(r.status_code, 200, r.content)
+        pedido.refresh_from_db()
+        self.assertEqual((pedido.estado, pedido.estado_cocina, pedido.estado_barra), ('ENTREGADO', 'CANCELADO', 'ENTREGADO'))
+        self.assertEqual(pedido.entregas.count(), 1)
+        self.assertFalse(pedido.tickets.exclude(estado='FINALIZADO').exists())
+        venta, anulado = self._crear_comanda(caja, self.mesa_m2, items)
+        self.client.force_login(self.admin_user)
+        self.client.post(reverse('anular_venta', args=[venta.pk]), {'motivo_anulacion': 'Comanda duplicada'})
+        anulado.refresh_from_db()
+        self.assertEqual((anulado.estado, anulado.estado_cocina, anulado.estado_barra), ('CANCELADO',) * 3)
+        _, cancelado = self._crear_comanda(caja, None, items, modalidad='VENTA_RAPIDA')
+        self.client.post(reverse('cambiar_estado_pedido'), {'pedido_id': cancelado.pk, 'nuevo_estado': 'CANCELADO'})
+        self.assertFalse(cancelado.tickets.exclude(estado='FINALIZADO').exists())
+
+    def test_stock_compartido_por_menu_solo_pausa_y_reactiva_el_local_actual(self):
+        from ventas.views import _obtener_catalogo_stock_estacion
+        self.prod_otro_local.puntos_venta.set([self.pv_selva])
+        carta = Menu.objects.create(punto_venta=self.pv_central, nombre='Carta especial')
+        carta.productos.add(self.prod_otro_local)
+        self.client.force_login(self.cocinero_user)
+        for disponible in (False, True):
+            r = self.client.post(reverse('api_toggle_stock_producto'), {'producto_id': self.prod_otro_local.pk})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual((r.json()['local_id'], r.json()['activo']), (self.pv_central.pk, disponible))
+            self.prod_otro_local.refresh_from_db()
+            self.assertTrue(self.prod_otro_local.activo)
+            self.assertTrue(self.prod_otro_local.esta_disponible_en(self.pv_selva))
+            self.assertEqual(self.prod_otro_local.esta_disponible_en(self.pv_central), disponible)
+            catalogo = {p.pk: p.activo for p in _obtener_catalogo_stock_estacion(self.pv_central, 'COCINA')}
+            self.assertEqual(catalogo[self.prod_otro_local.pk], disponible)
+            self.assertTrue(carta.productos.filter(pk=self.prod_otro_local.pk).exists())
+
     def test_control_stock_kds_toggle_y_rbac(self):
         # Roles de salón/caja no pueden pausar platos en KDS
         for usr_no in (self.mesero_user, self.cajero_user):

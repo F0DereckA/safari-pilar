@@ -26,7 +26,8 @@
      */
     function configurarFiltroEnVivo(config) {
         const input = document.getElementById(config.inputId);
-        if (!input) return;
+        if (!input || input.dataset.filtroEnVivoInit === '1') return;
+        input.dataset.filtroEnVivoInit = '1';
 
         const items = document.querySelectorAll(config.itemSelector);
         const counter = config.counterId ? document.getElementById(config.counterId) : null;
@@ -60,7 +61,13 @@
                 let coincideFiltrosExtra = true;
                 filtrosExtra.forEach(f => {
                     const itemVal = normalizar(item.getAttribute(`data-${f.dataAttr}`) || item.dataset[f.dataAttr] || '');
-                    if (itemVal && itemVal !== f.valor) {
+                    if (!itemVal) return;
+                    if (f.dataAttr === 'local') {
+                        const tokens = itemVal.split('|').map(t => t.trim()).filter(Boolean);
+                        if (!(tokens.includes(f.valor) || itemVal.includes(f.valor))) {
+                            coincideFiltrosExtra = false;
+                        }
+                    } else if (itemVal !== f.valor) {
                         coincideFiltrosExtra = false;
                     }
                 });
@@ -92,18 +99,22 @@
             }
         }
 
-        // Reactividad instantánea con cada tecleo ('input' se dispara con cada letra, borrado o pegado)
-        input.addEventListener('input', ejecutarFiltro);
-        input.addEventListener('keyup', ejecutarFiltro);
-
-        // Si el input está dentro de un form, evitar que Enter recargue la página si es búsqueda puramente cliente
-        const formPadre = input.closest('form');
-        if (formPadre && !formPadre.classList.contains('form-servidor')) {
-            formPadre.addEventListener('submit', function (e) {
-                e.preventDefault();
-                ejecutarFiltro();
-            });
-        }
+        // Reactividad instantánea con cada tecleo; evita recargar al pulsar Enter sin bloquear el botón "Filtrar"
+        let filtroDebounceTimer = null;
+        const programarFiltro = function () {
+            clearTimeout(filtroDebounceTimer);
+            filtroDebounceTimer = setTimeout(ejecutarFiltro, 60);
+        };
+        input.addEventListener('input', programarFiltro);
+        input.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+                const formPadre = input.closest('form');
+                if (formPadre && !formPadre.classList.contains('form-servidor')) {
+                    e.preventDefault();
+                    ejecutarFiltro();
+                }
+            }
+        });
 
         // Vincular filtros secundarios para que también actualicen al cambiar
         (config.secondaryFilters || []).forEach(f => {
@@ -130,25 +141,10 @@
         normalizar: normalizar
     };
 
-    // Auto-inicialización para campos comunes al cargar el DOM
+    // Auto-inicialización para campos comunes al cargar el DOM (sin colisionar con trabajadores.js ni gestion.js)
     document.addEventListener('DOMContentLoaded', function () {
-        // 1. Buscador de Trabajadores
-        if (document.getElementById('buscarTrabajador')) {
-            configurarFiltroEnVivo({
-                inputId: 'buscarTrabajador',
-                itemSelector: '.worker-row',
-                counterId: 'contadorResultados',
-                emptyId: 'sinResultadosMensaje',
-                secondaryFilters: [
-                    { selectId: 'filtroLocal', dataAttr: 'local' },
-                    { selectId: 'filtroRol', dataAttr: 'rol' },
-                    { selectId: 'filtroEstado', dataAttr: 'estado' }
-                ]
-            });
-        }
-
-        // 2. Buscador de Productos
-        if (document.getElementById('buscarProductoEnVivo')) {
+        // 1. Buscador de Productos (vista productos; en gestion.html lo configura gestion.js)
+        if (document.getElementById('buscarProductoEnVivo') && !document.getElementById('tbodyProductosGestion')) {
             configurarFiltroEnVivo({
                 inputId: 'buscarProductoEnVivo',
                 itemSelector: '.producto-fila',
@@ -161,8 +157,8 @@
             });
         }
 
-        // 3. Buscador de Mesas
-        if (document.getElementById('buscarMesaEnVivo')) {
+        // 2. Buscador de Mesas (vista mesas; en gestion.html lo configura gestion.js)
+        if (document.getElementById('buscarMesaEnVivo') && !document.getElementById('contenedorMesasGestion')) {
             configurarFiltroEnVivo({
                 inputId: 'buscarMesaEnVivo',
                 itemSelector: '.mesa-item',
@@ -175,8 +171,8 @@
             });
         }
 
-        // 4. Buscador de Menús
-        if (document.getElementById('buscarMenuEnVivo')) {
+        // 3. Buscador de Menús (vista menus; en gestion.html lo configura gestion.js)
+        if (document.getElementById('buscarMenuEnVivo') && !document.getElementById('gestionTabs')) {
             configurarFiltroEnVivo({
                 inputId: 'buscarMenuEnVivo',
                 itemSelector: '.menu-card-item',
@@ -188,17 +184,13 @@
             });
         }
 
-        // 5. Buscador de Historial de Acciones
+        // 4. Buscador de Historial de Acciones (usa .timeline-row y #filtroTipoEvento)
         if (document.getElementById('buscarHistorialEnVivo')) {
             configurarFiltroEnVivo({
                 inputId: 'buscarHistorialEnVivo',
-                itemSelector: '.evento-historial-row',
+                itemSelector: '.timeline-row',
                 counterId: 'contadorHistorialEnVivo',
-                emptyId: 'sinHistorialMensaje',
-                secondaryFilters: [
-                    { selectId: 'filtroTipoHistorial', dataAttr: 'tipo' },
-                    { selectId: 'filtroLocalHistorial', dataAttr: 'local' }
-                ]
+                emptyId: 'sinHistorialMensaje'
             });
         }
     });

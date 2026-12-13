@@ -1,14 +1,18 @@
 // Reloj en vivo
-function actualizarReloj() {
-    const ahora = new Date();
-    const horas = String(ahora.getHours()).padStart(2, '0');
-    const minutos = String(ahora.getMinutes()).padStart(2, '0');
-    const segundos = String(ahora.getSeconds()).padStart(2, '0');
-    const el = document.getElementById('relojVivo');
-    if (el) el.innerText = `${horas}:${minutos}:${segundos}`;
+if (typeof window !== 'undefined' && window.SafariUtils && typeof window.SafariUtils.bindReloj === 'function') {
+    window.SafariUtils.bindReloj('relojVivo', { mode: 'live', interval: 1000 });
+} else {
+    function actualizarReloj() {
+        const ahora = new Date();
+        const horas = String(ahora.getHours()).padStart(2, '0');
+        const minutos = String(ahora.getMinutes()).padStart(2, '0');
+        const segundos = String(ahora.getSeconds()).padStart(2, '0');
+        const el = document.getElementById('relojVivo');
+        if (el) el.innerText = `${horas}:${minutos}:${segundos}`;
+    }
+    setInterval(actualizarReloj, 1000);
+    actualizarReloj();
 }
-setInterval(actualizarReloj, 1000);
-actualizarReloj();
 
 // ==============================================================================
 // Echo & Aloy: Alerta Sonora de Comandas (Motor Unificado Web Audio API)
@@ -66,13 +70,17 @@ function buildDeltaUrlBarra() {
 
 function programarSyncBarra(delayMs) {
     clearTimeout(barraSyncTimer);
-    const delay = typeof delayMs === 'number'
-        ? delayMs
-        : (document.visibilityState === 'visible' ? 1500 : 5000);
+    if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') {
+        return;
+    }
+    const delay = typeof delayMs === 'number' ? delayMs : 1500;
     barraSyncTimer = setTimeout(() => autoActualizarBarra(false), delay);
 }
 
 async function autoActualizarBarra(forzar = false) {
+    if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') {
+        return;
+    }
     if (actualizandoBarra) {
         syncPendienteBarra = true;
         return;
@@ -167,6 +175,16 @@ async function autoActualizarBarra(forzar = false) {
             actualHist.innerHTML = nuevoHist.innerHTML;
         }
 
+        const nuevoStockModal = nuevoDoc.getElementById('modalStockBarra');
+        const actualStockModal = document.getElementById('modalStockBarra');
+        if (nuevoStockModal && actualStockModal && !actualStockModal.classList?.contains?.('show')) {
+            const nuevoBody = nuevoStockModal.querySelector?.('.modal-body');
+            const actualBody = actualStockModal.querySelector?.('.modal-body');
+            if (nuevoBody && actualBody && nuevoBody.innerHTML.trim() !== actualBody.innerHTML.trim()) {
+                actualBody.innerHTML = nuevoBody.innerHTML;
+            }
+        }
+
         ['barraBadgePendientes', 'barraBadgePreparacion', 'barraBadgeListos', 'barraBadgeCola'].forEach(id => {
             const nuevoEl = nuevoDoc.getElementById(id);
             const actualEl = document.getElementById(id);
@@ -175,7 +193,9 @@ async function autoActualizarBarra(forzar = false) {
             }
         });
 
-        window.scrollTo(0, scrollActual);
+        if (Math.abs(window.scrollY - scrollActual) < 10) {
+            window.scrollTo(0, scrollActual);
+        }
         if (versionPendiente !== null) ultimaVersionDeltaBarra = versionPendiente;
     } catch (err) {
         // Silencioso ante fluctuaciones
@@ -196,14 +216,16 @@ window.toggleStockProducto = async function(productoId, btn) {
     if (btn) btn.disabled = true;
 
     try {
-        const csrfEl = document.querySelector('[name=csrfmiddlewaretoken]');
+        const csrfEl = document.querySelector('#kdsCsrfForm [name=csrfmiddlewaretoken], [name=csrfmiddlewaretoken]');
         const csrfToken = csrfEl ? csrfEl.value : '';
 
         const formData = new FormData();
         formData.append('producto_id', productoId);
+        formData.append('local_id', document.body.dataset.safariLocalId || '');
         if (csrfToken) formData.append('csrfmiddlewaretoken', csrfToken);
 
-        const resp = await fetch('/api/kds/toggle-stock/', {
+        const fetcher = (typeof window !== 'undefined' && window.SafariSync?.fetch) ? window.SafariSync.fetch : fetch;
+        const resp = await fetcher('/api/kds/toggle-stock/', {
             method: 'POST',
             body: formData,
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
@@ -218,19 +240,29 @@ window.toggleStockProducto = async function(productoId, btn) {
         }
 
         if (resp.ok && data.ok) {
+            window.SafariSyncBus?.publish({
+                type: 'stock_actualizado',
+                tipo: 'stock_actualizado',
+                local_id: data.local_id,
+                producto_id: data.producto_id,
+                activo: data.activo,
+            });
             if (btn) {
                 if (data.activo) {
-                    btn.className = 'btn btn-sm btn-success fw-bold';
+                    btn.className = 'btn btn-sm btn-success px-3 py-1 rounded-pill fw-bold';
                     btn.innerHTML = '<i class="bi bi-check-circle me-1"></i> Disponible';
                 } else {
-                    btn.className = 'btn btn-sm btn-danger fw-bold';
+                    btn.className = 'btn btn-sm btn-danger px-3 py-1 rounded-pill fw-bold';
                     btn.innerHTML = '<i class="bi bi-slash-circle me-1"></i> Agotado en Barra';
                 }
             }
             ultimaVersionDeltaBarra = null;
+        } else {
+            alert(data.error || 'No se pudo actualizar la disponibilidad de la bebida.');
         }
     } catch (e) {
         console.error("Error al alternar stock en barra:", e);
+        alert("No fue posible conectar con el servidor para cambiar la disponibilidad de la bebida.");
     } finally {
         if (btn) btn.disabled = false;
     }
@@ -243,13 +275,20 @@ document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
         autoActualizarBarra(false);
     } else {
-        programarSyncBarra(5000);
+        clearTimeout(barraSyncTimer);
     }
 });
 
 if (window.SafariSyncBus) {
     window.SafariSyncBus.subscribe((ev) => {
-        if (ev && (ev.type === 'nueva_comanda' || ev.type === 'pedido_estado')) {
+        if (!ev) return;
+        const esEventoRelevante = ev.type === 'nueva_comanda'
+            || ev.type === 'pedido_estado'
+            || ev.type === 'venta_anulada'
+            || ev.type === 'stock_producto'
+            || ev.type === 'stock_actualizado'
+            || ev.tipo === 'stock_actualizado';
+        if (esEventoRelevante) {
             ultimaVersionDeltaBarra = null;
             autoActualizarBarra(false);
         }
@@ -326,7 +365,8 @@ async function enviarAccionBarraAjax(e, form) {
 
     const formData = new FormData(form);
     try {
-        const resp = await fetch(form.action, {
+        const fetcher = (typeof window !== 'undefined' && window.SafariSync?.fetch) ? window.SafariSync.fetch : fetch;
+        const resp = await fetcher(form.action, {
             method: 'POST',
             body: formData,
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
@@ -353,7 +393,8 @@ async function enviarAccionBarraAjax(e, form) {
         await autoActualizarBarra(true);
         window.scrollTo(0, scrollPos);
     } catch (err) {
-        form.submit();
+        console.error("Error AJAX Barra:", err);
+        alert("Sin conexión con el servidor central. Intenta nuevamente en unos segundos.");
     } finally {
         if (submitBtn) submitBtn.disabled = false;
     }
@@ -363,7 +404,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const contenedorComandas = document.getElementById('contenedorBarraComandas');
     if (contenedorComandas) {
         contenedorComandas.addEventListener('submit', function(e) {
-            const form = e.target.closest('form[data-barra-ajax="true"]');
+            const form = e.target.closest('form[data-kds-ajax="true"], form[data-barra-ajax="true"]');
             if (form) {
                 enviarAccionBarraAjax(e, form);
             }

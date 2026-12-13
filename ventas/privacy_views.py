@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from urllib.parse import quote, unquote
 
@@ -8,6 +9,8 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 
 from ventas.models import (
     Caja,
@@ -26,6 +29,9 @@ from ventas.security import (
     verificar_rate_limit_ip,
 )
 from ventas.views import obtener_rol_usuario, requiere_rol
+
+
+logger = logging.getLogger('ventas.privacy')
 
 
 COOKIE_PREFS_NAME = 'safari_cookie_prefs'
@@ -52,8 +58,8 @@ def _decodificar_cookie_prefs(raw):
         decodificado = unquote(raw)
         if decodificado != raw:
             candidatos.append(decodificado)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Error al decodificar cookie de preferencias %s: %s", COOKIE_PREFS_NAME, exc)
     for candidato in candidatos:
         texto = str(candidato).strip()
         if len(texto) >= 2 and texto[0] == '"' and texto[-1] == '"':
@@ -64,6 +70,7 @@ def _decodificar_cookie_prefs(raw):
                 return data
         except (ValueError, TypeError):
             continue
+    logger.warning("Cookie de preferencias %s corrupta o con JSON inválido.", COOKIE_PREFS_NAME)
     return None
 
 
@@ -100,6 +107,7 @@ def terminos_condiciones_view(request):
     return render(request, 'ventas/acceso/terminos_condiciones.html', context)
 
 
+@never_cache
 def registrar_consentimiento_view(request):
     """
     Endpoint para registrar consentimiento explícito de Cookies / Privacidad.
@@ -125,6 +133,8 @@ def registrar_consentimiento_view(request):
             payload = json.loads(request.body.decode('utf-8'))
         except (ValueError, UnicodeDecodeError):
             return JsonResponse({'ok': False, 'error': 'JSON inválido'}, status=400)
+        if not isinstance(payload, dict):
+            return JsonResponse({'ok': False, 'error': 'JSON debe ser un objeto válido.'}, status=400)
         acepto_analisis = bool(payload.get('analytics', False))
         acepto_priv = bool(payload.get('acepto_privacidad', False))
         acepto_term = bool(payload.get('acepto_terminos', False))
@@ -137,6 +147,12 @@ def registrar_consentimiento_view(request):
 
     if origen not in {'LOGIN_PORTAL', 'MI_PRIVACIDAD', 'COOKIE_BANNER', 'REVOKE_ARCO'}:
         origen = 'COOKIE_BANNER'
+
+    if origen in {'LOGIN_PORTAL', 'MI_PRIVACIDAD'} and not (acepto_priv and acepto_term):
+        if es_json:
+            return JsonResponse({'ok': False, 'error': 'Debes aceptar la política de privacidad y términos.'}, status=400)
+        messages.error(request, "Debes aceptar la política de privacidad y los términos vigentes.")
+        return redirect('index')
 
     registro = registrar_evento_consentimiento(
         request=request,
@@ -159,7 +175,17 @@ def registrar_consentimiento_view(request):
         })
     else:
         messages.success(request, "Tus preferencias de cookies fueron guardadas correctamente.")
-        response = redirect(request.META.get('HTTP_REFERER') or 'index')
+        referer = request.META.get('HTTP_REFERER', '')
+        destino_seguro = (
+            referer
+            if referer and url_has_allowed_host_and_scheme(
+                referer,
+                allowed_hosts={request.get_host()},
+                require_https=request.is_secure(),
+            )
+            else 'index'
+        )
+        response = redirect(destino_seguro)
 
     response.set_cookie(
         COOKIE_PREFS_NAME,
@@ -172,6 +198,7 @@ def registrar_consentimiento_view(request):
     return response
 
 
+@never_cache
 @requiere_rol(['ADMINISTRADOR'])
 def mi_privacidad_view(request):
     """

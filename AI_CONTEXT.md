@@ -1,52 +1,32 @@
 # AI_CONTEXT
 
-## Revision TEMPORAL verificada - 2026-12-01
-
-Esta seccion prevalece sobre cifras historicas posteriores. Esta copia es de ensayo: no publicar ni promover al proyecto principal sin la decision del usuario.
-
-- Area temporal: `cosas para entregas futuras/revision_temporal_20261201/proyecto`, independiente de la carpeta principal. Se copiaron 178 archivos de codigo, sin `.env`, `.git` ni base operativa. Las ultimas correcciones y la revision con tres agentes se realizaron solo aqui.
-- El principal ya contenia las correcciones de la intervencion anterior antes de aislar esta copia. Sus 178 hashes permanecen identicos al estado registrado al iniciar este ensayo. No se ha afirmado que estuviera limpio contra Git ni se ha restaurado automaticamente.
-- Base previa de codigo: `ad73976b219b2c66586ef27d951080637c9dfb67`. Commit remoto de respaldo: `299f154664d541ac8558f1cfd07b80eab7f03e5a`, rama `respaldo-pre-fix-20261201`, mismo arbol previo. El checkpoint local inicial fallo por permisos de `.git`; el remoto se creo despues, sin retrofecharlo. Ninguna correccion publicada en main ni desplegada en PythonAnywhere.
-- Respaldos: ZIP previo exacto y SQLite previo en `backups/` del principal; snapshot de los 178 archivos al aislar `checkpoint_revision_temporal_20261201.zip`. Integridad de ambos ZIP y correspondencia del ZIP previo contra los 173 blobs de Git comprobadas, normalizando CRLF. SQLite previo: integrity_check OK, 39 tablas. Evidencia y guia en la carpeta hermana `evidencia/`.
-- Django: `manage.py check` sin incidencias, suite completa `manage.py test ventas --noinput` 68/68 aprobada (55 originales y 13 regresiones nuevas), `makemigrations --check --dry-run` sin cambios. Arquitectura por zonas y comprobaciones contra bloques ejecutables incrustados conservadas.
-- JavaScript: 13 comprobaciones aprobadas en `scripts/verificar_polling_produccion.cjs`; 28 archivos estaticos sin errores de sintaxis. Incluye carreras de lectura/polling, avisos diferidos por modal, controles reales de campana, campana secundaria, consumo interno y arqueo con nueva recaudacion.
-- Lecturas de pedidos guardadas por usuario y estacion mediante migracion 0030. POST con CSRF, rol y local. Leer no entrega ni cobra un pedido. Lectura individual y masiva administrativa probadas por HTTP y DOM, con persistencia al recargar. El monitor secundario obtiene la campana desde su ruta declarada.
-- Sincronizacion desde BD, sin cache HTTP, timeout y recuperacion tras cortes. Respuestas anteriores a una lectura y avisos diferidos ya leidos se descartan. Arqueo actualiza el esperado con nuevas ventas sin borrar el conteo fisico.
-- Consumo interno: precios de BD, cantidades/local/colaborador/caja validados, transacciones, separacion de Venta/recaudacion y liquidacion/anulacion idempotentes. Se corrigieron referencias a dialogos JS inexistentes que impedian mostrar exito y limpiar el pedido.
-- Caja: cantidades del arqueo deben ser enteros 0-9999 y total dentro del campo antes de guardar. Los rechazos conservan la caja abierta. Cierre ficticio cuadrado en $55.000 confirmado en navegador; segunda apertura deshabilitada y advertencia honesta. Se mantiene una caja por cajero/jornada; no existe un nuevo estado o flujo de aprobacion/reapertura.
-- Redondeo normal de efectivo: 1-5 abajo, 6-9 arriba en backend y tres flujos JS; promocion comercial de moneda fisica exacta conservada. Monedas de $1 y $5 mantienen su valor. Expectativa antigua de $1.995 corregida a $1.990 y nuevo caso $10.005.
-- Navegador: siete pantallas (Administrador, Consumos, Cajero, POS, Mesero, Cocina y Barra) sin desborde horizontal en 320, 375, 576, 768 y 1366 px: 35 combinaciones. Boton del modal visible al 100% en cinco tamanos. Tablas de Consumos apilan celdas con etiquetas en movil; cabecera y acciones se ajustan sin cambiar colores ni fuentes.
-- Flujo en dos sesiones, hosts separados: comanda POS #22 llego automaticamente a Cocina; estados pendientes/preparacion/listo operativos. Aviso de #21 aparecio en Caja sin F5, lectura guardada verificada en respuesta JSON de BD. Lectura de #22 en Mesero persiste al recargar. Creacion, liquidacion y anulacion de consumo ficticio verificadas en navegador.
-- Diagnostico `scripts/verificar_pre_despliegue.py --servir --puerto 8766`: SQLite en memoria, usuarios ficticios sin contrasena utilizable, loopback y cookies de sesion/CSRF diferentes por puerto. Ctrl+C descarta los datos. No tiene autoreload; reiniciar tras cambiar Python/plantillas.
-- Consultas con 1 y 21 comandas (incluida autenticacion): Administrador 14/14, Cajero 13/13, Mesero 14/14, Cocina 8/8, Barra 8/8, delta 14/14, Consumos 13/13. No es un benchmark de CPU de produccion.
-- Perfil de produccion simulado anteriormente: check --deploy sin advertencias, collectstatic aislado y arranque WSGI correctos. No se probaron base, configuracion ni workers reales de PythonAnywhere.
-
 ## 1. PROYECTO
 - **nombre:** Venta_safari
 - **tipo:** Web (Django)
-- **stack actual:** Python 3.14.6, Django 6.1, Bootstrap 5.3, Bootstrap Icons 1.11, JavaScript (Vanilla), CSS3 modular, SQLite (entorno activo local) / PostgreSQL (soporte formal configurado en `.env` para despliegue).
+- **stack actual:** Python 3.14.6, Django 6.1.3, Bootstrap 5.3, Bootstrap Icons 1.11, JavaScript (Vanilla), CSS3 modular, SQLite (entorno activo local) / PostgreSQL (soporte formal configurado en `.env` para despliegue).
 
 ---
 
 ## 2. ESTADO VIGENTE ÚNICO
 - RF01–RF18: **COMPLETADOS AL 100%**.
-- Suite oficial: **228/228 pruebas aprobadas**.
-- `python manage.py check`: **0 incidencias**.
-- Migraciones `ventas`: **20 aplicadas**.
+- Suite oficial: **86 pruebas consolidadas** organizadas en `ventas/test_suites/` y reexportadas por `ventas/tests.py` (**86/86 aprobadas** en la verificación vigente con `py -3.14 manage.py test ventas`).
+- `py -3.14 manage.py check`: **0 incidencias**.
+- Migraciones `ventas`: **33 aplicadas** (base histórica `0001_initial` a `0032_producto_descuento_trabajador_pct_and_more`, más `0033_alertatraslado_ventas_aler_leida_50d6b7_idx_and_more` de índices compuestos; `makemigrations --check --dry-run` sin cambios pendientes).
 - Motor activo actual: **SQLite**.
-- Modelos Django explícitos en `ventas`: **25**.
-- Tablas físicas propias de `ventas`: **27** (25 directas de modelos + 2 tablas intermedias ManyToMany automáticas).
+- Modelos Django explícitos en `ventas/models.py`: **28** (incluyendo `RegistroConsentimiento`, `LecturaPedidoListo` y `ConfiguracionBeneficioTrabajador`).
+- Tablas físicas propias de `ventas`: **30** (28 directas de modelos + 2 tablas intermedias ManyToMany automáticas: `Producto.puntos_venta` y `Menu.productos`).
 - Tablas Django del framework: **10** (`auth_*`, `django_*`).
-- Total de tablas físicas en SQLite: **37**.
-- Roles oficiales:
+- Total de tablas físicas en SQLite: **40**.
+- Roles oficiales (**5**):
   - `ADMINISTRADOR`
   - `CAJERO`
   - `MESERO`
   - `COCINERO`
+  - `BARRA`
 - Mocks evaluables: **0%**.
 - `.env`: protegido y fuera de Git.
 - `db.sqlite3`: fuera del índice Git y preservado localmente.
-- Benchmark vigente:
+- Benchmark histórico registrado:
   - 20 usuarios concurrentes;
   - 100 peticiones;
   - 100% éxito;
@@ -54,17 +34,19 @@ Esta seccion prevalece sobre cifras historicas posteriores. Esta copia es de ens
   - 70.84 ms promedio;
   - P95 524.29 ms.
 - Bloqueantes funcionales conocidos: **NINGUNO**.
-- Desarrollo funcional: **STOP TOTAL**.
-- Siguiente tarea de desarrollo: **NINGUNA**.
-- Fase documental: pendiente únicamente cuando el usuario la autorice.
-- Recordatorios académicos: conservados, **NO prioridad actual**.
+- Desarrollo funcional: **Mantenimiento y estabilización según requerimiento del usuario**.
+- Recordatorios académicos: conservados en sección 8 como referencia documental.
 
 ---
 
 ## 3. ALCANCE OFICIAL
 - **RF01–RF18:** Incluidos y cerrados al 100% con persistencia real y pruebas automatizadas.
-- **RF19–RF24:** Totalmente excluidos del alcance oficial.
-- **Módulos extras:** Huéspedes, cabañas, desayuno y ofertas permanecen congelados y fuera del núcleo evaluable.
+- **RF19–RF24:** Excluidos del alcance oficial.
+- **Módulos complementarios activos en el código:**
+  - `ConvenioHuesped` y `ConsumoHuesped` (cabañas, pases QR y convenios de huéspedes): **ACTIVOS** en `ventas/models.py`, `ventas/views.py`, `ventas/urls.py` (`/administrador/convenios/`, `/api/convenios/verificar/`, `/api/convenios/aplicar/`), `ventas/admin.py` y `ventas/test_suites/`.
+  - `OfertaTemporada` (promociones y campañas por temporada/medio de pago): **ACTIVO** en `ventas/models.py`, `ventas/views.py`, `ventas/urls.py` (`/administrador/ofertas-temporada/`), `ventas/admin.py` y `ventas/test_suites/`.
+  - `RegistroConsentimiento` (cumplimiento de privacidad, consentimientos y derechos ARCO): **ACTIVO** en `ventas/models.py`, `ventas/privacy_views.py`, `ventas/security.py`, `ventas/urls.py` y `ventas/test_suites/`.
+  - `LecturaPedidoListo` (acuse de lectura de avisos KDS por usuario y estación): **ACTIVO** en `ventas/models.py`, `ventas/views.py`, migración `0030_lectura_pedido_listo` y `ventas/test_suites/`.
 
 ---
 
@@ -72,33 +54,33 @@ Esta seccion prevalece sobre cifras historicas posteriores. Esta copia es de ens
 
 | Requerimiento | Nombre Oficial | Estado | Evidencia Técnica Principal | Cierre Suite |
 | :--- | :--- | :---: | :--- | :---: |
-| **RF01** | Gestión de Usuarios y Roles | **CERRADO** | Login por perfil, aislamiento RBAC de los 4 roles, cambio obligatorio de clave conforme a políticas internas de seguridad del proyecto | OK |
+| **RF01** | Gestión de Usuarios y Roles | **CERRADO** | Login por perfil, aislamiento RBAC de los 5 roles (`ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`, `BARRA`), expiración/cambio obligatorio de clave y bloqueo por fuerza bruta | OK |
 | **RF02** | Apertura y Cierre de Jornada | **CERRADO** | Jornada operativa con validación de fecha local de hoy y bloqueo de días anteriores | OK |
 | **RF03** | Apertura y Arqueo de Caja | **CERRADO** | Caja individual por cajero, fondo inicial opcional ($0) y arqueo en efectivo por denominación | OK |
 | **RF04** | Gestión de Mesas por Local | **CERRADO** | CRUD de mesas por Punto de Venta con estados Libre, Ocupada e Inactiva | OK |
-| **RF05** | Reasignación de Mesas | **CERRADO** | Traslado transaccional de venta entre mesas sin duplicación de comandas ni tickets | OK (93/93) |
+| **RF05** | Reasignación de Mesas | **CERRADO** | Traslado transaccional de venta entre mesas sin duplicación de comandas ni tickets | OK |
 | **RF06** | Registro de Ventas y Cobro POS | **CERRADO** | Registro de ventas, cálculo de IVA y regla de redondeo oficial Ley N° 20.956 | OK |
-| **RF07** | Precios Especiales y Convenios | **CERRADO** | Aplicación de convenios y beneficios autorizados durante la venta con trazabilidad en auditoría | OK (107/107) |
-| **RF08** | Generación de Tickets con Código Único| **CERRADO** | Tickets térmicos digitales con código único, QR, desglose CLP y control de reimpresiones | OK (116/116) |
-| **RF09** | Gestión de Impresión Descentralizada | **CERRADO** | Enrutamiento automático a puntos de impresión (KDS Cocina y KDS Barra) con log de emisión | OK (127/127) |
-| **RF10** | Consumo Interno / Fiado del Personal| **CERRADO** | Registro de consumos a colaboradores con saldo acumulado, historial y liquidación por planilla | OK (137/137) |
-| **RF11** | Asignación de Mesa o Venta Rápida | **CERRADO** | Modalidad MESA o VENTA_RAPIDA, con alias operativos de mostrador/retiro cuando corresponda | OK (145/145) |
-| **RF12** | Comentarios Asociados a Productos | **CERRADO** | Notas libres de preparación reflejadas en comandas y tickets de cocina/barra | OK (153/153) |
-| **RF13** | Registro de Entrega de Productos | **CERRADO** | Registro trazable de entrega de pedidos/productos, usuario responsable, ticket asociado y hora exacta | OK (161/161) |
-| **RF14** | Gestión de Puntos de Venta (Locales)| **CERRADO** | CRUD de locales gastronómicos, métricas individuales por punto de venta y alertas de traslado | OK (172/172) |
-| **RF15** | Posicionamiento de Menús por Local | **CERRADO** | Productos y menús diferenciados por Punto de Venta, con disponibilidad gobernada por BD | OK (185/185) |
-| **RF16** | Control de Tiempos de Atención | **CERRADO** | Medición de tiempos de espera, cola y preparación culinaria en KDS | OK (197/197) |
-| **RF17** | Gestión de Ocupación de Mesas | **CERRADO** | Monitoreo en vivo de ocupación de mesas, cronómetro comensal y tasa de rotación | OK (207/207) |
-| **RF18** | Reportes y Estadísticas Reales | **CERRADO** | Dashboard con 0% mocks, filtros por fecha/local, Top 10 y exportación Word/Excel | OK (220/220) |
+| **RF07** | Precios Especiales y Convenios | **CERRADO** | Aplicación de convenios, promociones (`OfertaTemporada`) y beneficios autorizados (`ConvenioHuesped`) con trazabilidad en auditoría | OK |
+| **RF08** | Generación de Tickets con Código Único| **CERRADO** | Tickets térmicos digitales con código único, QR, desglose CLP y control de reimpresiones | OK |
+| **RF09** | Gestión de Impresión Descentralizada | **CERRADO** | Enrutamiento automático a puntos de impresión (KDS Cocina y KDS Barra) con log de emisión | OK |
+| **RF10** | Consumo Interno / Fiado del Personal| **CERRADO** | Registro de consumos a colaboradores con saldo acumulado, historial y liquidación por planilla | OK |
+| **RF11** | Asignación de Mesa o Venta Rápida | **CERRADO** | Modalidad `MESA` o `VENTA_RAPIDA`, con alias operativos de mostrador/retiro cuando corresponda | OK |
+| **RF12** | Comentarios Asociados a Productos | **CERRADO** | Notas libres de preparación reflejadas en comandas y tickets de cocina/barra | OK |
+| **RF13** | Registro de Entrega de Productos | **CERRADO** | Registro trazable de entrega de pedidos/productos, usuario responsable, ticket asociado y hora exacta | OK |
+| **RF14** | Gestión de Puntos de Venta (Locales)| **CERRADO** | CRUD de locales gastronómicos, métricas individuales por punto de venta y alertas de traslado | OK |
+| **RF15** | Posicionamiento de Menús por Local | **CERRADO** | Productos y menús diferenciados por Punto de Venta, con disponibilidad gobernada por BD | OK |
+| **RF16** | Control de Tiempos de Atención | **CERRADO** | Medición de tiempos de espera, cola y preparación culinaria en KDS | OK |
+| **RF17** | Gestión de Ocupación de Mesas | **CERRADO** | Monitoreo en vivo de ocupación de mesas, cronómetro comensal y tasa de rotación | OK |
+| **RF18** | Reportes y Estadísticas Reales | **CERRADO** | Dashboard con 0% mocks, filtros por fecha/local, Top 10 y exportación Word/Excel | OK |
 
 ---
 
 ## 5. MODELO DE DATOS VIGENTE
-El modelo de persistencia cuenta exactamente con **25 modelos Django explícitos** en la app `ventas`, los cuales se materializan en **27 tablas físicas propias** en la base de datos SQLite (25 tablas directas de modelos más 2 tablas intermedias generadas automáticamente para relaciones ManyToMany):
+El modelo de persistencia cuenta exactamente con **28 modelos Django explícitos** en `ventas/models.py`, los cuales se materializan en **30 tablas físicas propias** en SQLite (28 tablas directas de modelos más 2 tablas intermedias generadas automáticamente para relaciones ManyToMany), más 10 tablas del framework Django (**40 tablas físicas totales en SQLite**):
 
 | # | Modelo Django | Tabla Física en BD | PK | Claves Foráneas (FK) | Restricciones / Relaciones |
 | :---: | :--- | :--- | :---: | :--- | :--- |
-| 1 | `PerfilEmpleado` | `ventas_perfilempleado` | `id` | `punto_venta_actual -> PuntoVenta` | `OneToOne -> User` |
+| 1 | `PerfilEmpleado` | `ventas_perfilempleado` | `id` | `punto_venta_actual -> PuntoVenta` | `OneToOne -> User`, 5 roles (`ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`, `BARRA`) |
 | 2 | `Jornada` | `ventas_jornada` | `id` | `usuario_apertura, usuario_cierre -> User` | Estado jornada |
 | 3 | `PuntoVenta` | `ventas_puntoventa` | `id` | Ninguna | `nombre` único |
 | 4 | `Caja` | `ventas_caja` | `id` | `punto_venta, jornada, cajero` | `UniqueConstraint(jornada, cajero)` |
@@ -120,106 +102,97 @@ El modelo de persistencia cuenta exactamente con **25 modelos Django explícitos
 | 20 | `ConsumoInterno` | `ventas_consumointerno` | `id` | `empleado, punto_venta, registrado_por, caja, descontado_por` | RF10 Fiado / consumo personal |
 | 21 | `DetalleConsumoInterno`| `ventas_detalleconsumointerno`| `id` | `consumo, producto` | RF10 Ítems fiados |
 | 22 | `AlertaTraslado` | `ventas_alertatraslado` | `id` | `empleado, punto_venta_origen, punto_venta_destino, autorizado_por` | RF14 Trazabilidad de colaboradores |
-| 23 | `ConvenioHuesped` | `ventas_conveniohuesped` | `id` | Ninguna | Módulo extra congelado |
-| 24 | `ConsumoHuesped` | `ventas_consumohuesped` | `id` | `convenio, ticket, venta, registrado_por` | Módulo extra congelado |
-| 25 | `OfertaTemporada` | `ventas_ofertatemporada` | `id` | `categoria_aplicable -> Categoria` | Módulo extra congelado |
+| 23 | `ConvenioHuesped` | `ventas_conveniohuesped` | `id` | Ninguna | Módulo activo: cabañas, pases QR y beneficios |
+| 24 | `ConsumoHuesped` | `ventas_consumohuesped` | `id` | `convenio, ticket, venta, registrado_por` | Módulo activo: canje y trazabilidad de huéspedes |
+| 25 | `OfertaTemporada` | `ventas_ofertatemporada` | `id` | `categoria_aplicable -> Categoria` | Módulo activo: campañas promocionales y temporadas |
+| 26 | `RegistroConsentimiento`| `ventas_registroconsentimiento`| `id` | `usuario -> User` | Módulo activo: consentimiento ARCO/Cookies y firma HMAC-SHA256 |
+| 27 | `LecturaPedidoListo` | `ventas_lecturapedidolisto` | `id` | `usuario -> User`, `pedido -> Pedido` | Módulo activo: `UniqueConstraint(usuario, pedido, estacion)` acuses KDS |
+| 28 | `ConfiguracionBeneficioTrabajador` | `ventas_configuracionbeneficiotrabajador` | `id` | `actualizado_por -> User` | Tarifa global vigente (%) y tope diario de Descuento Trabajador en POS |
 
 > [!NOTE]
 > **Tablas intermedias ManyToMany (M2M) automáticas en SQLite:**
-> 1. `ventas_producto_puntos_venta`: Vincula `Producto` con `PuntoVenta`.
-> 2. `ventas_menu_productos`: Vincula `Menu` con `Producto`.  
-> Por tanto, existen 25 modelos explícitos y 27 tablas físicas propias de `ventas`. Las 10 tablas del framework Django (`auth_*`, `django_*`) no forman parte del dominio de `ventas`.
+> 1. `ventas_producto_puntos_venta`: Vincula `Producto` (`puntos_venta`) con `PuntoVenta`.
+> 2. `ventas_menu_productos`: Vincula `Menu` (`productos`) con `Producto`.  
+> Por tanto, existen **28 modelos explícitos** y **30 tablas físicas propias de `ventas`**. Sumando las **10 tablas del framework Django** (`auth_*`, `django_*`), SQLite registra **40 tablas físicas**.
 
 ---
 
 ## 6. ARCHIVOS IMPORTANTES
 1. `AI_CONTEXT.md`: Contexto operativo vigente, conciso y fuente única de verdad para el desarrollo y revisión.
 2. `AI_CONTEXT_ARCHIVE.md`: Repositorio formal de trazabilidad histórica, auditorías previas y planes de desarrollo anteriores.
-3. `ventas/models.py`: Modelo de persistencia y dominio (25 modelos oficiales, relaciones e integridad).
-4. `ventas/views.py`: Vistas operativas, autenticación, control de jornada/caja y seguridad por roles con RBAC.
-5. `ventas/utils.py`: Servicios de negocio centralizados (cálculos monetarios, tickets térmicos, puntos de impresión, tiempos y reportes ORM reales).
-6. `ventas/tests.py`: Suite oficial con 228 pruebas automatizadas reproducibles de Django.
-7. `Venta_safari/settings.py`: Configuración Django (`America/Santiago`, cookies seguras, carga dinámica de BD y `SECRET_KEY` protegida).
-8. `Venta_safari/urls.py`: Enrutamiento y control de acceso del sistema por rol.
-9. `ventas/management/commands/poblar_safari.py`: Comando administrativo idempotente de población inicial de datos.
-10. `static/js/global/anti_doble_envio.js`: Prevención de doble clic en botones de envío en formularios POST tradicionales.
-11. `static/js/global/safari_alerts.js`: Alertas y modales SweetAlert2 nativos estilizados con Bootstrap 5.
-12. `scripts/verificar_rf18.py`: Script de regresión funcional automatizada de los 4 roles operativos.
-13. `AGENTS.md`: Reglas obligatorias de orden modular y arquitectura por zonas cargadas automáticamente en toda interacción futura.
-14. `.agents/rules/orden_arquitectura_safari.md`: Regla persistente de workspace que refuerza la separación de estáticos, plantillas e higiene de la raíz.
+3. `ventas/models.py`: Modelo de persistencia y dominio (28 modelos explícitos, relaciones, integridad e índices).
+4. `ventas/views.py`: Vistas operativas, autenticación, control de jornada/caja, KDS, convenios, ofertas y seguridad por roles con RBAC.
+5. `ventas/privacy_views.py` y `ventas/security.py`: Portal ARCO, política de privacidad, términos, consentimientos y cifrado/hashing PII.
+6. `ventas/utils.py`: Servicios de negocio centralizados (cálculos monetarios, tickets térmicos, puntos de impresión, tiempos y reportes ORM reales).
+7. `ventas/tests.py` y `ventas/test_suites/`: Suite modular oficial (86 pruebas automatizadas consolidadas con `subTest()` y contraste positivo/negativo).
+8. `Venta_safari/settings.py`: Configuración Django (`America/Santiago`, cookies seguras, carga dinámica de BD y `SECRET_KEY` protegida).
+9. `Venta_safari/urls.py` y `ventas/urls.py`: Enrutamiento y control de acceso del sistema por rol.
+10. `ventas/management/commands/poblar_safari.py`: Comando administrativo idempotente de población inicial de datos.
+11. `static/js/global/anti_doble_envio.js`: Prevención de doble clic en botones de envío en formularios POST tradicionales.
+12. `static/js/global/safari_alerts.js`: Alertas y modales SweetAlert2 nativos estilizados con Bootstrap 5.
+13. `scripts/verificar_rf18.py`: Script de regresión funcional automatizada de los roles operativos.
+14. `AGENTS.md`: Reglas obligatorias de orden modular y arquitectura por zonas cargadas automáticamente en toda interacción futura.
+15. `.agents/rules/orden_arquitectura_safari.md`: Regla persistente de workspace que refuerza la separación de estáticos, plantillas e higiene de la raíz.
 
 ---
 
 ## 7. VERIFICACIONES VIGENTES
-- **228/228 pruebas automatizadas:** 100% aprobadas en verde (`python manage.py test ventas` sin fallos ni errores).
-- **Check Django:** `python manage.py check` con 0 incidencias (código limpio).
-- **Migraciones:** 20 migraciones de la app `ventas` aplicadas al 100% en base de datos.
-- **4 Roles Operativos:** Verificados en HTTP 200 y protegidos con RBAC (`ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`).
-- **Benchmark empírico:** 20 usuarios concurrentes, 100 peticiones, 100% éxito, 166.59 RPS, 70.84 ms latencia promedio, P95 524.29 ms.
+- **Suite consolidada (`86` pruebas):** 86/86 pruebas aprobadas en verde (`py -3.14 manage.py test ventas` sin fallos ni errores), organizadas en `ventas/test_suites/` y reexportadas por `ventas/tests.py`.
+- **Check Django:** `py -3.14 manage.py check` con 0 incidencias.
+- **Migraciones:** 33 migraciones de la app `ventas` (`0001` a `0033`) aplicadas al 100% en base de datos (`makemigrations --check --dry-run` sin cambios).
+- **5 Roles Operativos:** Verificados y protegidos con RBAC (`ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`, `BARRA`).
 - **Seguridad y repositorio:** `.env` protegido y fuera de Git; contraseñas con hashing PBKDF2/SHA-256; `db.sqlite3` fuera del índice de Git (untracked) y preservado localmente.
 - **Mocks evaluables 0%:** KPIs, rankings y reportes gobernados exclusivamente por ORM real agrupado.
-- **Modelos y tablas verificados:** 25 modelos Django explícitos en `ventas` y 27 tablas físicas propias en SQLite (25 directas + 2 M2M automáticas).
+- **Modelos y tablas verificados:** 28 modelos Django explícitos en `ventas`, 30 tablas físicas propias de `ventas` (28 directas + 2 M2M automáticas) y 40 tablas totales en SQLite.
 
 ---
 
 ## 8. RECORDATORIOS ACADÉMICOS — NO PRIORIDAD ACTUAL
 Conservados exclusivamente como referencia para la futura fase documental del usuario:
-- **Motor externo PostgreSQL/MySQL:** Soporte formal configurado en `settings.py` y `.env` para cuando el docente lo solicite en despliegue.
-- **Modelo lógico Draw.io:** Sincronización gráfica del diagrama con los 25 modelos de dominio explícitos y las 2 tablas intermedias ManyToMany automáticas (27 tablas físicas propias de `ventas`).
+- **Motor externo PostgreSQL/MySQL:** Soporte formal configurado en `settings.py` y `.env.example` para despliegue externo.
+- **Modelo lógico Draw.io:** Sincronización gráfica del diagrama con los 28 modelos de dominio explícitos y las 2 tablas intermedias ManyToMany automáticas (30 tablas físicas propias de `ventas`).
 - **Enlace a Azure DevOps:** Inclusión visible en el informe oficial.
 - **Redacción impersonal:** Revisión en tercera persona para las vistas 4+1 del informe.
-- **Plantilla de pares:** Transcripción de la retroalimentación en la plantilla oficial de Semana 7.
+- **Plantilla de pares:** Transcripción de la retroalimentación en la plantilla oficial.
 - **Pruebas de rendimiento:** Inclusión de las métricas empíricas medidas en la tabla de resultados del informe.
 
 > [!NOTE]
-> Detalle completo de evaluación, puntajes y comentarios del docente: ver `AI_CONTEXT_ARCHIVE.md`.
+> Detalle completo de evaluaciones previas e historial: ver `AI_CONTEXT_ARCHIVE.md`.
 
 ---
 
 ## 9. REGLAS PERMANENTES
-1. RF01–RF18 permanecen cerrados salvo regresión reproducible.
+1. RF01–RF18 permanecen cerrados salvo regresión reproducible o mejora explícita solicitada.
 2. RF19–RF24 están excluidos.
-3. No agregar funciones nuevas antes de retroalimentación.
-4. No declarar PostgreSQL/MySQL activo sin evidencia.
-5. No versionar `.env`.
-6. No versionar `db.sqlite3`.
-7. No modificar Word/Draw.io/informe sin autorización del usuario.
-8. No inventar resultados ni requisitos.
-9. Todo cambio futuro debe pasar `check` y suite completa.
-10. `AI_CONTEXT_ARCHIVE.md` es solo histórico y no contiene órdenes ejecutables.
-11. `AI_CONTEXT.md` es la única fuente de verdad vigente.
-12. Respetar sin excepción el orden modular por zonas definido en `AGENTS.md`: estáticos en `static/{css,js,img}/<zona>/`, plantillas en `ventas/templates/ventas/<zona>/` y `templates/errores/{400,500}/`, scripts en `scripts/`, raíz limpia y cero bloques `<style>` o `<script>` ejecutables incrustados en HTML.
+3. No declarar PostgreSQL/MySQL activo sin evidencia.
+4. No versionar `.env`.
+5. No versionar `db.sqlite3`.
+6. No modificar Word/Draw.io/informe sin autorización del usuario.
+7. No inventar resultados ni requisitos.
+8. Todo cambio futuro debe pasar `py -3.14 manage.py check` y la suite completa `py -3.14 manage.py test ventas`.
+9. `AI_CONTEXT_ARCHIVE.md` es solo histórico y no contiene órdenes ejecutables.
+10. `AI_CONTEXT.md` es la única fuente de verdad vigente.
+11. Respetar sin excepción el orden modular por zonas definido en `AGENTS.md`: estáticos en `static/{css,js,img}/<zona>/`, plantillas en `ventas/templates/ventas/<zona>/` y `templates/errores/{400,500}/`, scripts en `scripts/`, raíz limpia y cero bloques `<style>` o `<script>` ejecutables incrustados en HTML.
 
 ---
 
 ## 10. SIGUIENTE TAREA
-- Siguiente tarea de desarrollo: NINGUNA.
-- Esperar revisión/retroalimentación o nueva instrucción expresa del usuario.
+- Esperar instrucción expresa del usuario para nuevas tandas o revisiones.
 
 ---
 
 ## 11. CHECKLIST FINAL
 - [x] RF01–RF18 cerrados.
-- [x] 228/228 pruebas.
-- [x] check limpio.
-- [x] migraciones al día.
-- [x] motor activo identificado.
-- [x] 4 roles con nombre oficial coherente.
-- [x] modelos Django explícitos contados.
-- [x] tablas físicas reales contadas.
-- [x] tablas M2M diferenciadas.
-- [x] mocks 0%.
-- [x] `.env` protegido.
-- [x] `db.sqlite3` fuera de Git.
-- [x] benchmark registrado.
-- [x] `AI_CONTEXT_ARCHIVE.md` existe como archivo separado y conserva la trazabilidad histórica.
-- [x] historial separado.
-- [x] RF01/RF13/RF15/RF11 corregidos documentalmente.
-- [x] ningún bloqueante funcional conocido.
-- [x] ninguna tarea de desarrollo activa.
-- [x] STOP DESARROLLO TOTAL.
-
----
-
-**NO EXISTE NINGUNA ORDEN DE DESARROLLO ACTIVA.**  
-**STOP DESARROLLO TOTAL HASTA RETROALIMENTACIÓN O NUEVA INSTRUCCIÓN DEL USUARIO.**
+- [x] 86 pruebas consolidadas en `ventas/test_suites/` (`86/86` aprobadas en verificación vigente).
+- [x] `check` limpio (0 incidencias).
+- [x] 33 migraciones (`0001`–`0033`) al día.
+- [x] Motor activo SQLite identificado.
+- [x] 5 roles oficiales coherentes (`ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`, `BARRA`).
+- [x] 28 modelos Django explícitos contados.
+- [x] 30 tablas físicas propias de `ventas` (40 totales en SQLite) contadas.
+- [x] 2 tablas M2M diferenciadas (`Producto.puntos_venta`, `Menu.productos`).
+- [x] Módulos activos (`ConvenioHuesped`, `ConsumoHuesped`, `OfertaTemporada`, `RegistroConsentimiento`, `LecturaPedidoListo`) documentados fielmente.
+- [x] Mocks 0%.
+- [x] `.env` protegido y `db.sqlite3` fuera de Git.
+- [x] `AI_CONTEXT_ARCHIVE.md` separado como histórico.
+- [x] Ningún bloqueante funcional conocido.

@@ -84,6 +84,12 @@
                 method: 'POST', body,
                 headers: { 'X-CSRFToken': csrf(), 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
             });
+            const ct = (response.headers && typeof response.headers.get === 'function')
+                ? (response.headers.get('content-type') || '')
+                : 'application/json';
+            if (response.status === 401 || !ct.includes('application/json')) {
+                throw new Error('Tu sesión expiró o el servidor respondió en formato inesperado. Recarga la página.');
+            }
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error(data.error || 'No se pudo guardar la lectura. Intenta nuevamente.');
             (data.claves_leidas || []).forEach(k => readKeys.add(k));
@@ -116,6 +122,12 @@
             const response = await request(url, { method: 'POST', body, headers: {
                 'X-CSRFToken': csrf(), 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json',
             } });
+            const ct = (response.headers && typeof response.headers.get === 'function')
+                ? (response.headers.get('content-type') || '')
+                : 'application/json';
+            if (response.status === 401 || !ct.includes('application/json')) {
+                throw new Error('Tu sesión expiró o el servidor respondió en formato inesperado. Recarga la página.');
+            }
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error(data.error || 'No se pudo guardar la lectura de la alerta.');
             revision += 1;
@@ -155,7 +167,12 @@
 
     // Las páginas administrativas secundarias mantienen viva la campana sin reemplazar formularios.
     document.addEventListener('DOMContentLoaded', () => {
-        if (!document.getElementById('contenedorAlertasAdmin') || document.getElementById('contenedorAdminEnVivo')) return;
+        if (
+            !document.getElementById('contenedorAlertasAdmin')
+            || document.getElementById('contenedorAdminEnVivo')
+            || document.getElementById('contenedorDashboardKPIs')
+            || document.querySelector?.('[data-safari-custom-sync="true"]')
+        ) return;
         let version = null;
         let busy = false;
         let timer;
@@ -185,10 +202,18 @@
             } finally {
                 busy = false;
                 clearTimeout(timer);
-                timer = setTimeout(tick, 4000);
+                if (document.visibilityState === 'visible') {
+                    timer = setTimeout(tick, 4000);
+                }
             }
         }
-        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(true); });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                tick(true);
+            } else {
+                clearTimeout(timer);
+            }
+        });
         document.addEventListener('hidden.bs.dropdown', () => tick(true));
         document.addEventListener('safari:alertas-leidas', () => tick(true));
         global.addEventListener('online', () => tick(true));

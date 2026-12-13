@@ -52,13 +52,23 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
-    // 3. Indicador de sesión activa
+    // 3. Indicador de sesión activa (solo si seguridad_sesion.js no gestiona ya #indicadorSesionSafari)
     const relojContenedor = document.getElementById('contenedorRelojSesion');
-    if (relojContenedor && !relojContenedor.hasChildNodes()) {
-        const spanReloj = document.createElement('span');
-        spanReloj.className = 'badge bg-white text-muted border border-secondary-subtle px-2.5 py-1 rounded-pill small d-none d-md-inline-flex align-items-center gap-1 shadow-xs';
-        spanReloj.innerHTML = '<i class="bi bi-clock-history text-secondary" aria-hidden="true"></i> <span id="relojSesionTexto">Sesión Activa</span>';
-        relojContenedor.appendChild(spanReloj);
+    if (
+        relojContenedor &&
+        !document.getElementById('indicadorSesionSafari') &&
+        !window.__safariSessionControlActive &&
+        !relojContenedor.hasChildNodes()
+    ) {
+        if (window.SafariUtils && typeof window.SafariUtils.bindReloj === 'function') {
+            window.SafariUtils.bindReloj(relojContenedor);
+        } else {
+            const spanReloj = document.createElement('span');
+            spanReloj.className = 'badge bg-white text-muted border border-secondary-subtle px-2.5 py-1 rounded-pill small d-none d-md-inline-flex align-items-center gap-1 shadow-xs';
+            spanReloj.setAttribute('data-safari-session-placeholder', 'true');
+            spanReloj.innerHTML = '<i class="bi bi-clock-history text-secondary" aria-hidden="true"></i> <span id="relojSesionTexto">Sesión Activa</span>';
+            relojContenedor.appendChild(spanReloj);
+        }
     }
 
     // 4. Delegación global CSP-compliant para controles compartidos de Administración

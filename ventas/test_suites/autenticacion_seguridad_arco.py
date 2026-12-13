@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from ventas.models import (
     Caja,
+    ConvenioHuesped,
     Jornada,
     Pedido,
     PerfilEmpleado,
@@ -1134,3 +1135,106 @@ class PrivacidadConsentimientoYArcoTests(SafariDemoTestCase):
         self.assertContains(resp_unico_admin, "único Administrador activo")
         self.admin_user.refresh_from_db()
         self.assertTrue(self.admin_user.is_active)
+
+    def test_hardening_bloque_b_csrf_api_pin_kds_convenios_never_cache(self):
+        # 1. CSRF corporativo (HTML -> 403 plantilla + CSP; /api/ -> 403 JSON + CSP)
+        csrf_cli = Client(enforce_csrf_checks=True)
+        resp_csrf_html = csrf_cli.post(reverse("login"), {"username": "x", "password": "y"})
+        self.assertEqual(resp_csrf_html.status_code, 403)
+        self.assertIn("Acceso Restringido o No Autorizado", resp_csrf_html.content.decode("utf-8"))
+        self.assertIn("Content-Security-Policy", resp_csrf_html.headers)
+        self.assertIn("no-store", resp_csrf_html.headers.get("Cache-Control", ""))
+
+        csrf_cli.force_login(self.cajero_user)
+        resp_csrf_api = csrf_cli.post(reverse("api_marcar_pedido_leido"), {"pedido_id": "1"})
+        self.assertEqual(resp_csrf_api.status_code, 403)
+        self.assertFalse(resp_csrf_api.json()["ok"])
+        self.assertIn("Content-Security-Policy", resp_csrf_api.headers)
+
+        # 2. Http404 en /api/ devuelve JSON 404 (no HTML)
+        self.client.force_login(self.cajero_user)
+        resp_api_404 = self.client.post(reverse("api_marcar_pedido_leido"), {"pedido_id": "999999"})
+        self.assertEqual(resp_api_404.status_code, 404)
+        self.assertEqual(resp_api_404["Content-Type"].split(";")[0], "application/json")
+        self.assertFalse(resp_api_404.json()["ok"])
+
+        # 3. Bloqueo PIN persistente en sesión protege vendedor POST y crear_ticket hasta desbloquear
+        _, caja = self.abrir_jornada_y_caja(self.pv_central, self.cajero_user, self.admin_user)
+        self.cajero_user.set_password("ClavePinBloq#2026")
+        self.cajero_user.save()
+        self.client.force_login(self.cajero_user)
+
+        resp_bloq = self.client.post(reverse("api_desbloquear_pin_pos"), {"accion": "bloquear"})
+        self.assertEqual(resp_bloq.status_code, 200)
+        self.assertTrue(resp_bloq.json()["bloqueado"])
+        self.assertIn('"posBloqueado": true', self.client.get(reverse("vendedor")).content.decode("utf-8"))
+        self.assertEqual(self.client.get(reverse("crear_ticket")).status_code, 302)
+        self.assertEqual(
+            self.client.post(reverse("vendedor"), {"accion": "ocupar_mesa", "mesa_id": "1"}, HTTP_X_REQUESTED_WITH="XMLHttpRequest").status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse("registrar_consumo_interno"), {"empleado_id": "1"}, HTTP_X_REQUESTED_WITH="XMLHttpRequest").status_code,
+            403,
+        )
+        self.assertEqual(self.client.post(reverse("cerrar_caja"), {"efectivo_contado": "0"}).status_code, 302)
+
+        resp_unbloq = self.client.post(
+            reverse("api_desbloquear_pin_pos"),
+            {"accion": "desbloquear", "password": "ClavePinBloq#2026"},
+        )
+        self.assertEqual(resp_unbloq.status_code, 200)
+        self.assertFalse(resp_unbloq.json()["bloqueado"])
+        self.assertEqual(self.client.get(reverse("crear_ticket")).status_code, 200)
+
+        # 4. RBAC KDS: CAJERO y MESERO no saltan etapas EN_PREPARACION / LISTO; GET redirige a ruta propia
+        venta_k = Venta.objects.create(caja=caja, cajero=self.cajero_user, punto_venta=self.pv_central, total=1000, estado="ABIERTA")
+        ped_k = Pedido.objects.create(venta=venta_k, estado="PENDIENTE", estado_cocina="PENDIENTE")
+        for usr_rol, home_name in ((self.cajero_user, "vendedor"), (self.mesero_user, "mesero")):
+            self.client.force_login(usr_rol)
+            for st_no in ("PENDIENTE", "EN_PREPARACION", "LISTO"):
+                r_k = self.client.post(
+                    reverse("cambiar_estado_pedido"),
+                    {"pedido_id": ped_k.id, "nuevo_estado": st_no, "estacion": "COCINA"},
+                    HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                )
+                self.assertEqual(r_k.status_code, 403)
+            self.assertRedirects(self.client.get(reverse("cambiar_estado_pedido")), reverse(home_name), fetch_redirect_response=False)
+
+        # 5. administrador_convenios valida entradas inválidas sin lanzar HTTP 500
+        self.client.force_login(self.admin_user)
+        hoy_str = timezone.localdate().isoformat()
+        ayer_str = (timezone.localdate() - timedelta(days=1)).isoformat()
+        for bad_data in (
+            {"accion": "crear", "numero_cabana": "C-1", "nombre_titular": "Test", "valor_descuento": "abc", "limite_diario": "1", "fecha_checkin": hoy_str, "fecha_checkout": hoy_str},
+            {"accion": "crear", "numero_cabana": "C-1", "nombre_titular": "Test", "valor_descuento": "50", "limite_diario": "no_num", "fecha_checkin": hoy_str, "fecha_checkout": hoy_str},
+            {"accion": "crear", "numero_cabana": "C-1", "nombre_titular": "Test", "valor_descuento": "50", "limite_diario": "1", "fecha_checkin": hoy_str, "fecha_checkout": ayer_str},
+        ):
+            r_conv_bad = self.client.post(reverse("administrador_convenios"), bad_data)
+            self.assertEqual(r_conv_bad.status_code, 302)
+        self.assertEqual(self.client.post(reverse("administrador_convenios"), {"accion": "toggle", "convenio_id": "abc"}).status_code, 302)
+        self.assertEqual(ConvenioHuesped.objects.filter(numero_cabana="C-1").count(), 0)
+        self.assertEqual(
+            self.client.post(reverse("registrar_consentimiento"), data=json.dumps([1, 2]), content_type="application/json").status_code,
+            400,
+        )
+
+        # 6. @never_cache (no-store), rotación con sesión abierta y usuario inactivo en cambiar_clave_expirada
+        for url_nc in (
+            reverse("mi_privacidad"),
+            reverse("administrador_trabajadores"),
+            reverse("exportar_reporte_ventas"),
+            reverse("api_verificar_convenio_qr"),
+        ):
+            self.assertIn("no-store", self.client.get(url_nc).headers.get("Cache-Control", ""))
+
+        self.client.force_login(self.mesero_user)
+        self.mesero_user.perfil.debe_cambiar_clave = True
+        self.mesero_user.perfil.save(update_fields=["debe_cambiar_clave"])
+        r_rot = self.client.get(reverse("mesero"))
+        self.assertRedirects(r_rot, reverse("cambiar_clave_expirada"), fetch_redirect_response=False)
+
+        self.mesero_user.perfil.activo = False
+        self.mesero_user.perfil.save(update_fields=["activo"])
+        r_inact = self.client.get(reverse("cambiar_clave_expirada"))
+        self.assertRedirects(r_inact, reverse("index"), fetch_redirect_response=False)

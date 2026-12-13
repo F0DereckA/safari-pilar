@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
     <link rel="stylesheet" href="{% static 'css/administrador/trabajadores.css' %}">
     <link rel="stylesheet" href="{% static 'css/administrador/gestion.css' %}">
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 <body class="d-flex flex-column min-vh-100 bg-light">
 
@@ -317,7 +318,7 @@
                                 <option value="todos">Todos los Estados</option>
                                 <option value="HABILITADA">Libres / Habilitadas</option>
                                 <option value="OCUPADA">Ocupadas</option>
-                                <option value="MANTENIMIENTO">Mantenimiento</option>
+                                <option value="INACTIVA">Inactivas / Mantenimiento</option>
                             </select>
                         </div>
 
@@ -428,7 +429,7 @@
                             </thead>
                             <tbody id="tbodyProductosGestion">
                                 {% for p in productos %}
-                                <tr class="producto-fila" data-categoria="{{ p.categoria.nombre }}" data-local="{% for pv in p.puntos_venta.all %}{{ pv.nombre }} {% endfor %}">
+                                <tr class="producto-fila" data-categoria="{{ p.categoria.nombre }}" data-local="{% for pv in p.puntos_venta.all %}{{ pv.nombre }}|{% endfor %}">
                                     <td>
                                         <div class="d-flex align-items-center gap-2">
                                             <div class="rounded-circle p-2 bg-warning-subtle text-warning-emphasis d-flex align-items-center justify-content-center" style="width: 36px; height: 36px;">
@@ -553,15 +554,23 @@
                                                                         <option value="2X1" {% if p.tipo_oferta == '2X1' %}selected{% endif %}>✨ Lleva 2 y Paga 1 (2x1)</option>
                                                                         <option value="PRECIO_FIJO" {% if p.tipo_oferta == 'PRECIO_FIJO' %}selected{% endif %}>🏷️ Precio Fijo Rebajado</option>
                                                                         <option value="DESCUENTO_PCT" {% if p.tipo_oferta == 'DESCUENTO_PCT' %}selected{% endif %}>📉 Descuento Porcentual (%)</option>
+                                                                        <option value="SEGUNDA_PCT" {% if p.tipo_oferta == 'SEGUNDA_PCT' %}selected{% endif %}>💸 Segunda Unidad con % de Descuento (ej. 2da al 50%)</option>
+                                                                        <option value="LLEVA_2_POR" {% if p.tipo_oferta == 'LLEVA_2_POR' %}selected{% endif %}>📦 Pack Lleva 2 por Precio Fijo</option>
+                                                                        <option value="CANTIDAD_MINIMA" {% if p.tipo_oferta == 'CANTIDAD_MINIMA' %}selected{% endif %}>📊 Precio Rebajado por Volumen (desde X unidades)</option>
                                                                         <option value="NINGUNA" {% if p.tipo_oferta == 'NINGUNA' %}selected{% endif %}>Sin Oferta Especial</option>
                                                                     </select>
                                                                 </div>
                                                                 <div class="mb-3">
                                                                     <label for="input_po_g_{{ p.id }}" class="form-label small fw-bold text-dark">Precio Promocional / Segunda Unidad ($ CLP):</label>
-                                                                    <input type="number" name="precio_oferta" id="input_po_g_{{ p.id }}" value="{{ p.precio_oferta|stringformat:'.0f'|default:'' }}" min="1" max="1000000" step="1" class="form-control rounded-3" placeholder="Ej: 1 para promo $1 peso, o 4990">
+                                                                    <input type="number" name="precio_oferta" id="input_po_g_{{ p.id }}" value="{{ p.precio_oferta|stringformat:'.0f'|default:'' }}" min="0" max="1000000" step="1" class="form-control rounded-3" placeholder="Ej: 1 para promo $1 peso, o 4990">
                                                                     <div class="form-text small" style="font-size: 0.72rem;">
                                                                         Acepta monedas de $1 o $5 pesos para promociones (ej: "Lleva la segunda hamburguesa a $1").
                                                                     </div>
+                                                                </div>
+
+                                                                <div class="mb-3">
+                                                                    <label for="input_pct_g_{{ p.id }}" class="form-label small fw-bold text-dark">Porcentaje de Descuento (%):</label>
+                                                                    <input type="number" name="descuento_pct" id="input_pct_g_{{ p.id }}" value="{{ p.descuento_pct|stringformat:'.0f'|default:'0' }}" min="0" max="100" step="1" class="form-control rounded-3" placeholder="Ej: 20 para 20% de descuento">
                                                                 </div>
 
                                                                 <div class="mb-3">
@@ -648,7 +657,7 @@
                                         </div>
                                     </div>
                                     <span class="badge bg-success bg-opacity-10 text-success-emphasis border border-success" id="menu_badge_count_{{ m.id }}">
-                                        {{ m.productos.count }} platos vinculados
+                                        {{ m.productos.all|length }} platos vinculados
                                     </span>
                                 </div>
 
@@ -824,7 +833,6 @@
                     </div>
                 </div>
 
-            </div></div>
             </div>
 
         </div>

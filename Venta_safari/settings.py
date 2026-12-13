@@ -218,6 +218,7 @@ SECURE_BROWSER_XSS_FILTER = True
 # Configuración segura de Cookies de Sesión y CSRF (mitiga XSS e interceptación de tokens)
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = True
+CSRF_FAILURE_VIEW = 'ventas.views.error_403_csrf_view'
 
 # Política SameSite para mitigar ataques CSRF cross-origin
 SESSION_COOKIE_SAMESITE = 'Lax'

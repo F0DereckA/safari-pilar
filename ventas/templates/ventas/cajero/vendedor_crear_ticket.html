@@ -11,6 +11,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Venta Safari - Punto de Venta Alimentos y Bebidas</title>
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 
     <!-- Bootstrap 5 CSS -->
 
@@ -37,7 +38,7 @@
 
 </head>
 
-<body>
+<body data-safari-local-id="{{ punto_venta.id|default:'' }}">
 
 
 
@@ -583,7 +584,42 @@
 
                         </div>
 
-
+                        <!-- Tarifa Descuento Funcionario (configurable por Admin y por producto) -->
+                        <div class="p-3 mb-3 border rounded-3 bg-light" id="bloqueDescuentoFuncionarioPOS">
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" role="switch" id="chkDescuentoFuncionario" aria-controls="boxDescuentoFuncionario" aria-expanded="false">
+                                <label class="form-check-label small fw-bold text-dark" for="chkDescuentoFuncionario">
+                                    <i class="bi bi-person-badge-fill text-primary me-1" aria-hidden="true"></i>Descuento Trabajador ({{ porcentaje_desc_trab_global|floatformat:0|default_if_none:50 }}% / Tarifa Especial)
+                                </label>
+                            </div>
+                            <div id="boxDescuentoFuncionario" class="d-none mt-2 pt-2 border-top">
+                                <label for="selectFuncionarioDescuento" class="form-label small fw-bold text-dark mb-1">Colaborador beneficiario:</label>
+                                <select class="form-select form-select-sm rounded-3 mb-2" id="selectFuncionarioDescuento">
+                                    <option value="">-- Seleccionar trabajador activo --</option>
+                                    {% for t in trabajadores_activos %}
+                                    <option value="{{ t.id }}">
+                                        {{ t.get_full_name|default:t.username }} ({{ t.perfil.get_rol_display|default:"Personal" }})
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                                <div id="boxSupervisorDescFunc" class="d-none p-2 mb-2 rounded-3 bg-white border border-danger-subtle" aria-live="polite">
+                                    <div class="small fw-bold text-danger mb-1">
+                                        <i class="bi bi-shield-lock-fill me-1" aria-hidden="true"></i>Autorización de Supervisor requerida
+                                    </div>
+                                    <label for="inputSupervisorDescUser" class="visually-hidden">Usuario Administrador o Supervisor</label>
+                                    <input type="text" id="inputSupervisorDescUser" class="form-control form-control-sm mb-1" maxlength="50" autocomplete="off" placeholder="Usuario Administrador / Supervisor">
+                                    <label for="inputSupervisorDescPass" class="visually-hidden">Contraseña de Supervisor</label>
+                                    <input type="password" id="inputSupervisorDescPass" class="form-control form-control-sm" maxlength="50" autocomplete="new-password" placeholder="Contraseña Supervisor">
+                                </div>
+                                <div class="text-muted" style="font-size: 0.72rem;">
+                                    Aplica {{ porcentaje_desc_trab_global|floatformat:0|default_if_none:50 }}% global o la tarifa fijada por Admin en cada producto, pago inmediato sin fiado. Tope: {{ tope_diario_desc_funcionario|default_if_none:2 }} pedido(s)/día.
+                                </div>
+                            </div>
+                            <div id="filaDescuentoFuncionario" class="d-none justify-content-between text-primary fw-bold small mt-2">
+                                <span><i class="bi bi-person-check-fill me-1" aria-hidden="true"></i>Descuento Trabajador:</span>
+                                <span id="montoDescuentoFuncionario">-$0</span>
+                            </div>
+                        </div>
 
                         <!-- Selección de Método de Pago y Ley N° 20.956 -->
 
@@ -674,7 +710,7 @@
 
                             <button type="button" class="btn btn-outline-warning py-2 fw-bold border-2" data-pos-action="abrir-consumo">
 
-                                <i class="bi bi-person-vcard text-danger me-2" aria-hidden="true"></i>Consumo Interno / Crédito de Personal
+                                <i class="bi bi-person-vcard text-danger me-2" aria-hidden="true"></i>Colación / Cortesía de Personal
 
                             </button>
 
@@ -831,7 +867,7 @@
                         <i class="bi bi-credit-card-2-front-fill text-lcd-amber fs-5" aria-hidden="true"></i>
                         <div>
                             <h2 class="h6 modal-title fw-bold mb-0 text-white" id="modalPosBancarioTitulo">POS Integrado Redelcom / Transbank</h2>
-                            <small class="text-lcd-label font-monospace" style="font-size: 0.72rem;">Terminal ID: TERM-0481 • Comercio: 76.543.210-K</small>
+                            <small class="text-lcd-label font-monospace" style="font-size: 0.72rem;">Terminal ID: TERM-0481 • Comercio: 76.842.109-5</small>
                         </div>
                     </div>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" id="btnCerrarModalPos" aria-label="Cerrar"></button>
@@ -871,7 +907,7 @@
                             <i class="bi bi-upc-scan me-1" aria-hidden="true"></i> Simular Lectura de Tarjeta (Aprobada)
                         </button>
                         <button type="button" class="btn btn-outline-light btn-sm rounded-pill py-1" id="btnBypassPosDocente">
-                            <i class="bi bi-lightning-charge-fill text-lcd-amber me-1" aria-hidden="true"></i> Bypass Rápido (Evaluación Docente 1-Clic)
+                            <i class="bi bi-lightning-charge-fill text-lcd-amber me-1" aria-hidden="true"></i> Acceso Rápido (Modo Supervisor)
                         </button>
                     </div>
 
@@ -972,7 +1008,7 @@
 
                     <h2 class="h6 modal-title fw-bold mb-0" id="modalConsumoInternoTitulo">
 
-                        <i class="bi bi-person-vcard text-lcd-amber me-2" aria-hidden="true"></i>Registrar Consumo Interno / Crédito de Personal
+                        <i class="bi bi-person-vcard text-lcd-amber me-2" aria-hidden="true"></i>Registrar Colación / Cortesía de Personal
 
                     </h2>
 
@@ -982,11 +1018,11 @@
 
                 <div class="modal-body p-4">
 
-                    <div class="alert alert-warning py-2 px-3 small rounded-3 mb-3 border-0 bg-warning bg-opacity-10 text-dark">
+                    <div class="alert alert-info py-2 px-3 small rounded-3 mb-3 border-0 bg-info bg-opacity-10 text-dark">
 
-                        <i class="bi bi-shield-check text-warning-emphasis me-1" aria-hidden="true"></i>
+                        <i class="bi bi-shield-check text-info-emphasis me-1" aria-hidden="true"></i>
 
-                        <strong>Separación Contable Oficial:</strong> Este consumo se asigna directamente a la cuenta corriente del colaborador para deducción en nómina. <em>No se registra como venta de cliente ni incrementa la recaudación de caja diaria.</em>
+                        <strong>Sin Fiado Nuevo en Caja:</strong> Para compras personales de colaboradores usa el switch <strong>Descuento Trabajador ({{ porcentaje_desc_trab_global|floatformat:0|default_if_none:50 }}% / Tarifa Especial)</strong>. Este formulario queda reservado solo para Colaciones y Cortesías autorizadas.
 
                     </div>
 
@@ -1042,7 +1078,7 @@
 
                                 <div class="text-muted mt-1 small" style="font-size: 0.72rem;">
 
-                                    * Límite preventivo anti-fraude: $100.000 CLP. Fiados $\ge$ $15.000 alertan a Administración.
+                                    * Saldos históricos previos pendientes de descuento en nómina.
 
                                 </div>
 
@@ -1062,9 +1098,7 @@
 
                             <select class="form-select rounded-3" id="consumoTipo" required>
 
-                                <option value="FIADO" selected>Crédito / Descuento por Planilla</option>
-
-                                <option value="COLACION">Colación Autorizada de Turno</option>
+                                <option value="COLACION" selected>Colación Autorizada de Turno</option>
 
                                 <option value="CORTESIA">Cortesía Institucional Autorizada</option>
 
@@ -1285,8 +1319,8 @@
 
 
 
-    <script id="productosPosData" type="application/json">{{ productos_pos_json|safe }}</script>
-    <script id="ofertasPosData" type="application/json">{{ ofertas_pos_json|safe }}</script>
+    {{ productos_pos_data|json_script:"productosPosData" }}
+    {{ ofertas_pos_list|json_script:"ofertasPosData" }}
 
 
 
@@ -1298,13 +1332,20 @@
 
         "urlCrearTicket": "{% url 'crear_ticket' %}",
 
-        "mesaPreseleccionadaId": "{{ mesa_preseleccionada_id|default:''|escapejs }}"
+        "mesaPreseleccionadaId": "{{ mesa_preseleccionada_id|default:''|escapejs }}",
+
+        "usuarioId": {{ request.user.id|default:0 }},
+
+        "usuarioEsAdmin": {{ usuario_es_admin|yesno:"true,false" }},
+
+        "porcentajeDescTrabDefault": {{ porcentaje_desc_trab_global|default_if_none:50|stringformat:'.2f' }}
 
     }
 
     </script>
 
-    <script src="{% static 'js/cajero/crear_ticket.js' %}?v=20261201-r5"></script>
+    <script src="{% static 'js/global/safari_utils.js' %}?v=1.0"></script>
+    <script src="{% static 'js/cajero/crear_ticket.js' %}?v=20261201-r6"></script>
     {% include 'ventas/acceso/include_cookie_banner.html' %}
 </body>
 

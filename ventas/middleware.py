@@ -1,3 +1,4 @@
+import logging
 import time
 from urllib.parse import urlparse
 
@@ -9,6 +10,9 @@ from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect
 
 from ventas.security import hash_dato_sensible, verificar_rate_limit_ip
+
+
+logger = logging.getLogger('ventas.middleware')
 
 
 CSP_SAFARI_DEFAULT = (
@@ -49,17 +53,21 @@ class SafariSessionSecurityMiddleware:
             ua_actual = request.META.get('HTTP_USER_AGENT', '')
             ua_hash_actual = hash_dato_sensible(ua_actual, contexto='session-ua') if ua_actual else ''
             ua_hash_guardado = request.session.get('_safari_ua_hash')
-            if ua_hash_guardado and ua_hash_actual and ua_hash_guardado != ua_hash_actual:
+            if ua_hash_guardado and (not ua_hash_actual or ua_hash_guardado != ua_hash_actual):
                 logout(request)
-                if request.headers.get('x-requested-with') == 'XMLHttpRequest' or path.startswith('/api/'):
-                    return JsonResponse({'ok': False, 'error': 'Sesión invalidada por cambio anómalo de dispositivo.'}, status=401)
+                if self._espera_json_req(request):
+                    return JsonResponse({'ok': False, 'sesion_expirada': True, 'error': 'Sesión invalidada por cambio anómalo de dispositivo.'}, status=401)
                 messages.warning(request, "Tu sesión se cerró por seguridad al detectarse cambio inesperado de navegador.")
                 resp = redirect('index')
                 resp['Clear-Site-Data'] = '"cache", "storage"'
                 return resp
 
-            # 2. Expiración por inactividad en servidor (excepto KDS de visualización continua)
-            es_kds_continuo = any(path.startswith(r) for r in self.RUTAS_ESTACION_CONTINUA)
+            # 2. Expiración por inactividad en servidor (solo estaciones KDS reales quedan exentas en su ruta continua)
+            perfil_usr = getattr(request.user, 'perfil', None)
+            rol_usr = getattr(perfil_usr, 'rol', '') if perfil_usr else ''
+            es_kds_continuo = (rol_usr in ('COCINERO', 'BARRA')) and any(
+                path.startswith(r) for r in self.RUTAS_ESTACION_CONTINUA
+            )
             es_polling = any(path.startswith(r) for r in self.RUTAS_POLLING_PASIVO)
             ultima_actividad = request.session.get('_safari_last_activity')
 
@@ -71,7 +79,7 @@ class SafariSessionSecurityMiddleware:
 
                 if transcurrido > timeout_inact:
                     logout(request)
-                    if request.headers.get('x-requested-with') == 'XMLHttpRequest' or path.startswith('/api/'):
+                    if self._espera_json_req(request):
                         resp_401 = JsonResponse({'ok': False, 'sesion_expirada': True, 'error': 'Sesión expirada por inactividad.'}, status=401)
                         resp_401['Clear-Site-Data'] = '"cache", "storage"'
                         return resp_401
@@ -89,6 +97,15 @@ class SafariSessionSecurityMiddleware:
 
         return self.get_response(request)
 
+    @staticmethod
+    def _espera_json_req(request):
+        path = (request.path or '').lower()
+        return (
+            path.startswith('/api/')
+            or 'application/json' in (request.headers.get('Accept') or '').lower()
+            or (request.headers.get('X-Requested-With') or '').lower() == 'xmlhttprequest'
+        )
+
 
 class SafariErrorHandlingMiddleware:
     """
@@ -100,6 +117,14 @@ class SafariErrorHandlingMiddleware:
 
     def __init__(self, get_response):
         self.get_response = get_response
+
+    def _espera_json(self, request):
+        path = (request.path or '').lower()
+        return (
+            path.startswith('/api/')
+            or 'application/json' in (request.headers.get('Accept') or '').lower()
+            or (request.headers.get('X-Requested-With') or '').lower() == 'xmlhttprequest'
+        )
 
     def _aplicar_cabeceras_seguridad(self, response):
         if 'Referrer-Policy' not in response:
@@ -115,6 +140,8 @@ class SafariErrorHandlingMiddleware:
         host_origin = parsed.netloc.lower()
         host_actual = (request.get_host() or '').lower()
         if host_origin and host_actual and host_origin == host_actual:
+            if request.is_secure() and parsed.scheme.lower() != 'https':
+                return False
             return True
         permitidos = {o.rstrip('/').lower() for o in getattr(settings, 'CORS_ALLOWED_ORIGINS', [])}
         return origin.rstrip('/').lower() in permitidos
@@ -164,31 +191,56 @@ class SafariErrorHandlingMiddleware:
         if 'application/json' in response.get('Content-Type', '').lower():
             return self._aplicar_cabeceras_seguridad(response)
 
-        # Renderizado corporativo de errores 404 / 403 / 400
-        if response.status_code == 404 and not es_estatico:
-            if not path.endswith(('.ico', '.png', '.jpg', '.jpeg', '.svg', '.css', '.js', '.map', '.woff', '.woff2', '.ttf')):
-                from ventas.views import error_404_view
-                return self._aplicar_cabeceras_seguridad(error_404_view(request))
-        elif response.status_code == 403 and not es_estatico:
-            from ventas.views import error_403_view
-            return self._aplicar_cabeceras_seguridad(error_403_view(request))
-        elif response.status_code == 400 and not es_estatico:
-            from ventas.views import error_400_view
-            return self._aplicar_cabeceras_seguridad(error_400_view(request))
+        espera_json = self._espera_json(request)
+        if not es_estatico and espera_json and response.status_code in (400, 403, 404):
+            mensajes_json = {
+                400: 'Solicitud o parámetros inválidos.',
+                403: 'Acceso restringido o no autorizado.',
+                404: 'Recurso no encontrado.',
+            }
+            return self._aplicar_cabeceras_seguridad(
+                JsonResponse({'ok': False, 'error': mensajes_json[response.status_code]}, status=response.status_code)
+            )
+
+        # Renderizado corporativo de errores 404 / 403 / 400 (sin pisar respuestas ya renderizadas como CSRF 403)
+        if not getattr(response, '_safari_error_rendered', False):
+            if response.status_code == 404 and not es_estatico:
+                if not path.endswith(('.ico', '.png', '.jpg', '.jpeg', '.svg', '.css', '.js', '.map', '.woff', '.woff2', '.ttf')):
+                    from ventas.views import error_404_view
+                    return self._aplicar_cabeceras_seguridad(error_404_view(request))
+            elif response.status_code == 403 and not es_estatico:
+                from ventas.views import error_403_view
+                return self._aplicar_cabeceras_seguridad(error_403_view(request))
+            elif response.status_code == 400 and not es_estatico:
+                from ventas.views import error_400_view
+                return self._aplicar_cabeceras_seguridad(error_400_view(request))
 
         return self._aplicar_cabeceras_seguridad(response)
 
     def process_exception(self, request, exception):
         """Captura excepciones no controladas o controladas lanzadas desde vistas"""
+        espera_json = self._espera_json(request)
         if isinstance(exception, Http404):
+            if espera_json:
+                return self._aplicar_cabeceras_seguridad(JsonResponse({'ok': False, 'error': 'Recurso no encontrado.'}, status=404))
             from ventas.views import error_404_view
             return self._aplicar_cabeceras_seguridad(error_404_view(request, exception))
         elif isinstance(exception, PermissionDenied):
+            if espera_json:
+                return self._aplicar_cabeceras_seguridad(JsonResponse({'ok': False, 'error': 'Acceso restringido o no autorizado.'}, status=403))
             from ventas.views import error_403_view
             return self._aplicar_cabeceras_seguridad(error_403_view(request, exception))
         elif isinstance(exception, BadRequest):
+            if espera_json:
+                return self._aplicar_cabeceras_seguridad(JsonResponse({'ok': False, 'error': 'Solicitud o parámetros inválidos.'}, status=400))
             from ventas.views import error_400_view
             return self._aplicar_cabeceras_seguridad(error_400_view(request, exception))
+
+        logger.exception("Excepción no controlada en %s %s", request.method, request.path)
+        if espera_json:
+            return self._aplicar_cabeceras_seguridad(
+                JsonResponse({'ok': False, 'error': 'Error interno del servidor'}, status=500)
+            )
 
         from ventas.views import error_500_view
         return self._aplicar_cabeceras_seguridad(error_500_view(request))

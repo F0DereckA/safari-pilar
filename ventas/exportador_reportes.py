@@ -17,7 +17,12 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 
 from ventas.models import Venta, DetalleVenta, PuntoVenta
-from ventas.utils import calcular_desglose_tributario_ventas, estimar_ganancia_neta_serie
+from ventas.utils import (
+    _inicio_ultimos_15_meses,
+    _rango_dt_local,
+    calcular_desglose_tributario_ventas,
+    estimar_ganancia_neta_serie,
+)
 
 
 def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, local_id='todos'):
@@ -25,8 +30,8 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
     RF18: Consolida métricas y registros reales de la base de datos para la exportación de reportes.
     Eliminación absoluta de datos simulados y mocks; 100% gobernado por el ORM real.
     """
-    from django.db.models import Sum, Count
-    from django.db.models.functions import TruncMonth
+    from django.db.models import Sum, Count, Q
+    from django.db.models.functions import TruncDate, TruncMonth
 
     locales_qs = PuntoVenta.objects.filter(activo=True).order_by('id')
     local_obj = None
@@ -60,12 +65,14 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
             fecha_target = timezone.localdate()
 
         titulo_periodo = f"Día {fecha_target.strftime('%d/%m/%Y')}"
-        ventas_dia = ventas_qs.filter(fecha_hora__date=fecha_target)
+        inicio_dt, fin_dt = _rango_dt_local(fecha_target, fecha_target)
+        ventas_dia = ventas_qs.filter(fecha_hora__gte=inicio_dt, fecha_hora__lt=fin_dt)
         ventas_periodo_qs = ventas_dia
-        total_tickets = ventas_dia.count()
 
         for v in ventas_dia.select_related('punto_venta', 'cajero').order_by('fecha_hora'):
             total_ventas += v.total
+            if v.venta_origen_id is None:
+                total_tickets += 1
             filas_detalle.append({
                 "id": f"VTA-{v.id:04d}",
                 "hora": timezone.localtime(v.fecha_hora).strftime('%H:%M'),
@@ -87,22 +94,32 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
         fin_semana = inicio_semana + datetime.timedelta(days=6)
         titulo_periodo = f"Semana del {inicio_semana.strftime('%d/%m/%Y')} al {fin_semana.strftime('%d/%m/%Y')}"
 
-        ventas_sem = ventas_qs.filter(fecha_hora__date__gte=inicio_semana, fecha_hora__date__lte=fin_semana)
+        inicio_dt, fin_dt = _rango_dt_local(inicio_semana, fin_semana)
+        ventas_sem = ventas_qs.filter(fecha_hora__gte=inicio_dt, fecha_hora__lt=fin_dt)
         ventas_periodo_qs = ventas_sem
-        total_tickets = ventas_sem.count()
-        total_ventas = ventas_sem.aggregate(tot=Sum('total'))['tot'] or Decimal('0')
 
-        # Días de la semana reales
+        dias_agrupados = {
+            row['dia_trunc']: row
+            for row in ventas_sem.annotate(dia_trunc=TruncDate('fecha_hora'))
+            .values('dia_trunc')
+            .annotate(
+                total=Sum('total'),
+                tickets=Count('id', filter=Q(venta_origen__isnull=True)),
+            )
+        }
         dias_nombre = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
         for idx, dia in enumerate(dias_nombre):
             f_d = inicio_semana + datetime.timedelta(days=idx)
-            v_dia = ventas_sem.filter(fecha_hora__date=f_d)
-            sub_total = v_dia.aggregate(tot=Sum('total'))['tot'] or Decimal('0')
+            datos_dia = dias_agrupados.get(f_d, {})
+            sub_total = datos_dia.get('total') or Decimal('0')
+            tickets_dia = datos_dia.get('tickets') or 0
+            total_ventas += sub_total
+            total_tickets += tickets_dia
             filas_detalle.append({
                 "dia": dia,
                 "fecha": f_d.strftime('%d/%m/%Y'),
                 "local": nombre_local,
-                "tickets": v_dia.count(),
+                "tickets": tickets_dia,
                 "total": int(sub_total)
             })
 
@@ -124,43 +141,58 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
         }
         titulo_periodo = f"Mes de {meses_nombres.get(m, str(m))} {y}"
 
-        ventas_mes = ventas_qs.filter(fecha_hora__date__gte=inicio_mes, fecha_hora__date__lte=fin_mes)
+        inicio_dt, fin_dt = _rango_dt_local(inicio_mes, fin_mes)
+        ventas_mes = ventas_qs.filter(fecha_hora__gte=inicio_dt, fecha_hora__lt=fin_dt)
         ventas_periodo_qs = ventas_mes
-        total_tickets = ventas_mes.count()
-        total_ventas = ventas_mes.aggregate(tot=Sum('total'))['tot'] or Decimal('0')
 
-        # Desglose en 4 semanas reales
+        dias_mes_agrupados = (
+            ventas_mes.annotate(dia_trunc=TruncDate('fecha_hora'))
+            .values('dia_trunc')
+            .annotate(
+                total=Sum('total'),
+                tickets=Count('id', filter=Q(venta_origen__isnull=True)),
+            )
+        )
+        semanas_acum = {i: {'total': Decimal('0'), 'tickets': 0} for i in range(1, 5)}
+        for row in dias_mes_agrupados:
+            dt_dia = row['dia_trunc']
+            if dt_dia is None:
+                continue
+            sem_idx = min(4, ((dt_dia.day - 1) // 7) + 1)
+            sub_tot = row['total'] or Decimal('0')
+            sub_tkt = row['tickets'] or 0
+            semanas_acum[sem_idx]['total'] += sub_tot
+            semanas_acum[sem_idx]['tickets'] += sub_tkt
+            total_ventas += sub_tot
+            total_tickets += sub_tkt
+
         dias_por_semana = 7
         for sem_i in range(1, 5):
             d_ini = 1 + (sem_i - 1) * dias_por_semana
             d_fin = min(dias_en_mes, sem_i * dias_por_semana) if sem_i < 4 else dias_en_mes
-            f_ini_sem = datetime.date(y, m, d_ini)
-            f_fin_sem = datetime.date(y, m, d_fin)
-            v_sem = ventas_mes.filter(fecha_hora__date__gte=f_ini_sem, fecha_hora__date__lte=f_fin_sem)
-            sub_v = v_sem.aggregate(tot=Sum('total'))['tot'] or Decimal('0')
             filas_detalle.append({
                 "semana": f"Semana #{sem_i} ({d_ini} al {d_fin})",
                 "local": nombre_local,
-                "tickets": v_sem.count(),
-                "total": int(sub_v),
+                "tickets": semanas_acum[sem_i]['tickets'],
+                "total": int(semanas_acum[sem_i]['total']),
                 "margen": "46.0%"
             })
 
-    else:  # '15_meses' / comparativa histórica real
+    else:  # '15_meses' / comparativa histórica real (últimos 15 meses)
         tipo_rango = '15_meses'
         titulo_periodo = "Comparativa Histórica Real de Ventas y Rendimiento"
-        ventas_periodo_qs = ventas_qs
-        total_tickets = ventas_qs.count()
-        total_ventas = ventas_qs.aggregate(tot=Sum('total'))['tot'] or Decimal('0')
+        hace_15_meses = _inicio_ultimos_15_meses()
+        ventas_15m = ventas_qs.filter(fecha_hora__gte=hace_15_meses)
+        ventas_periodo_qs = ventas_15m
 
         meses_agrupados = (
-            ventas_qs.annotate(mes_trunc=TruncMonth('fecha_hora'))
+            ventas_15m.annotate(mes_trunc=TruncMonth('fecha_hora'))
             .values('mes_trunc')
             .annotate(
                 ventas=Sum('total'),
                 propinas=Sum('propina'),
                 redondeos=Sum('redondeo_ley_20956'),
-                tickets=Count('id'),
+                tickets=Count('id', filter=Q(venta_origen__isnull=True)),
             )
             .order_by('mes_trunc')
         )
@@ -173,9 +205,13 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
         for row in meses_agrupados:
             dt = row['mes_trunc']
             mes_label = f"{meses_nombres.get(dt.month, str(dt.month))} {dt.year}"
-            v_monto = float(row['ventas'])
+            row_ventas = row['ventas'] or Decimal('0')
+            row_tickets = row['tickets'] or 0
+            total_ventas += row_ventas
+            total_tickets += row_tickets
+            v_monto = float(row_ventas)
             # Margen estimado 46% aplicado sobre consumo neto sin IVA (excluyendo propinas e impuesto)
-            ganancia = estimar_ganancia_neta_serie(row['ventas'], row.get('propinas'), row.get('redondeos'))
+            ganancia = estimar_ganancia_neta_serie(row_ventas, row.get('propinas'), row.get('redondeos'))
             if venta_anterior and venta_anterior > 0:
                 crecimiento = round(((v_monto - venta_anterior) / venta_anterior) * 100, 1)
             else:
@@ -189,7 +225,7 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
                 "ganancia": int(ganancia),
                 "margen": "46.0%",
                 "crecimiento": f"{crecimiento:+.1f}%",
-                "tickets": row['tickets']
+                "tickets": row_tickets
             })
 
     # Desglose contable real: separa venta neta sin IVA, IVA débito (19%) y propinas (Ley 20.918)
@@ -199,7 +235,7 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
     total_propinas = int(desglose_tributario['total_propinas'])
     total_redondeo = int(desglose_tributario['total_redondeo'])
     ganancia_estimada = int(round(total_neto_sin_iva * 0.46))
-    ticket_promedio = int(total_ventas / max(1, total_tickets))
+    ticket_promedio = int(total_ventas / total_tickets) if total_tickets else 0
 
     # Medios de pago reales desde BD en el período consultado
     dict_metodos = dict(Venta.METODOS_PAGO)
@@ -218,11 +254,16 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
         for cod, nom in Venta.METODOS_PAGO:
             medios_pago.append({"medio": nom, "monto": 0, "porcentaje": "0%"})
 
-    # Desglose por local real desde BD en el período consultado
+    # Desglose por local real desde BD en el período consultado (agrupación en 1 consulta)
+    totales_por_local = {}
+    if total_ventas > 0:
+        totales_por_local = {
+            row['punto_venta_id']: row['tot'] or Decimal('0')
+            for row in ventas_periodo_qs.values('punto_venta_id').annotate(tot=Sum('total'))
+        }
     desglose_locales = []
     for loc in locales_qs:
-        v_loc = ventas_periodo_qs.filter(punto_venta=loc)
-        m_loc = v_loc.aggregate(tot=Sum('total'))['tot'] or Decimal('0')
+        m_loc = totales_por_local.get(loc.id, Decimal('0'))
         pct_loc = round(float(m_loc) / float(total_ventas) * 100, 1) if total_ventas > 0 else 0.0
         desglose_locales.append({
             "local": loc.nombre,
@@ -430,14 +471,21 @@ def generar_excel_ventas(datos):
 
     # Fila de Total
     start_row += 1
-    ws.merge_cells(f"A{start_row}:B{start_row}")
+    if datos["tipo_rango"] == "dia":
+        total_col = 6
+    elif datos["tipo_rango"] == "15_meses":
+        total_col = 3
+    else:
+        total_col = 4
+
+    ws.merge_cells(f"A{start_row}:{get_column_letter(total_col - 1)}{start_row}")
     cell_tot_lbl = ws[f"A{start_row}"]
     cell_tot_lbl.value = "TOTAL RECAUDADO:"
     cell_tot_lbl.font = font_bold
     cell_tot_lbl.fill = fill_gray
     cell_tot_lbl.alignment = Alignment(horizontal="right")
 
-    cell_tot_val = ws.cell(row=start_row, column=3, value=datos["total_ventas"])
+    cell_tot_val = ws.cell(row=start_row, column=total_col, value=datos["total_ventas"])
     cell_tot_val.font = font_bold
     cell_tot_val.number_format = '$#,##0'
     cell_tot_val.fill = fill_gray

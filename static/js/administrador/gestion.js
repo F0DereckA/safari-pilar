@@ -1,11 +1,30 @@
 function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text || '';
-    return div.innerHTML;
+    if (window.SafariUtils && typeof window.SafariUtils.escapeHtml === 'function') {
+        return window.SafariUtils.escapeHtml(text);
+    }
+    return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatearMonedaGestion(val) {
+    if (window.SafariUtils && typeof window.SafariUtils.formatearMoneda === 'function') {
+        return window.SafariUtils.formatearMoneda(val);
+    }
+    const num = Number(val);
+    return '$' + Math.round(Number.isFinite(num) ? num : 0).toLocaleString('es-CL');
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    if (window.SafariUtils && typeof window.SafariUtils.initToasts === 'function') {
+        window.SafariUtils.initToasts({ excludeId: 'toastSafariNotif', delay: 4000 });
+        return;
+    }
     document.querySelectorAll('.toast-container .toast').forEach(function(el) {
+        if (el.id === 'toastSafariNotif') return;
         const toast = new bootstrap.Toast(el, { delay: 4000 });
         toast.show();
         setTimeout(function() {
@@ -176,7 +195,7 @@ function guardarMenuGestionAjax(e, menuId) {
                 if (data.productos && data.productos.length > 0) {
                     elLista.innerHTML = data.productos.map(p => `
                         <span class="badge bg-white text-dark border small py-1 px-2">
-                            ${escapeHtml(p.nombre)} ($${Math.round(p.precio).toLocaleString('es-CL')})
+                            ${escapeHtml(p.nombre)} (${formatearMonedaGestion(p.precio)})
                         </span>
                     `).join('');
                 } else {
@@ -244,8 +263,8 @@ function guardarOfertaGestionAjax(e, prodId) {
                     if (data.tipo_oferta === 'PRECIO_FIJO' && data.precio_oferta) {
                         celdaPrecio.innerHTML = `
                             <div>
-                                <del class="text-muted small">$${Math.round(data.precio_base).toLocaleString('es-CL')}</del>
-                                <strong class="text-danger fs-6">$${Math.round(data.precio_oferta).toLocaleString('es-CL')} CLP</strong>
+                                <del class="text-muted small">${formatearMonedaGestion(data.precio_base)}</del>
+                                <strong class="text-danger fs-6">${formatearMonedaGestion(data.precio_oferta)} CLP</strong>
                             </div>
                             <span class="badge bg-danger shadow-xs py-1 px-2" style="font-size: 0.68rem;">
                                 <i class="bi bi-tag-fill me-1"></i>${escapeHtml(data.descripcion_oferta || 'PRECIO FIJO')}
@@ -258,7 +277,7 @@ function guardarOfertaGestionAjax(e, prodId) {
                         else if (data.tipo_oferta === 'SEGUNDA_1') bText = data.descripcion_oferta || '¡2da unidad a $1 peso!';
                         celdaPrecio.innerHTML = `
                             <div>
-                                <strong class="text-dark fs-6">$${Math.round(data.precio_base).toLocaleString('es-CL')} CLP</strong>
+                                <strong class="text-dark fs-6">${formatearMonedaGestion(data.precio_base)} CLP</strong>
                             </div>
                             <span class="badge bg-danger shadow-xs py-1 px-2" style="font-size: 0.68rem;">
                                 <i class="bi bi-fire me-1"></i>${escapeHtml(bText)}
@@ -266,7 +285,7 @@ function guardarOfertaGestionAjax(e, prodId) {
                         `;
                     }
                 } else {
-                    celdaPrecio.innerHTML = `<strong class="text-danger">$${Math.round(data.precio_base).toLocaleString('es-CL')} CLP</strong>`;
+                    celdaPrecio.innerHTML = `<strong class="text-danger">${formatearMonedaGestion(data.precio_base)} CLP</strong>`;
                 }
             }
             const modalEl = document.getElementById(`modalOfertaProdGestion_${prodId}`);

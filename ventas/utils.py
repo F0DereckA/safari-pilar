@@ -16,7 +16,7 @@ Normativas Oficiales:
 
 import logging
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 from django.db.models import Count, Sum
 
-from .models import Producto, PrecioEspecial, DetalleVenta, RegistroPrecioEspecial
+from .models import Caja, Jornada, Mesa, Producto, PrecioEspecial, DetalleVenta, RegistroPrecioEspecial, Venta
 
 
 
@@ -199,7 +199,9 @@ def validar_y_calcular_precio_linea(
 
     motivo=None,
 
-    permite_manual=True
+    permite_manual=True,
+
+    peso_gramos=None,
 
 ):
 
@@ -283,7 +285,7 @@ def validar_y_calcular_precio_linea(
 
     es_especial = False
 
-    precio_final = precio_base_bd
+    precio_final = producto.precio_actual
 
     motivo_final = ""
 
@@ -292,6 +294,25 @@ def validar_y_calcular_precio_linea(
     autorizador = None
 
 
+
+    # Caso A-Balanza: Pesaje en gramos calculado estrictamente en servidor sobre precio_base / kg
+    es_pesado = peso_gramos is not None and str(peso_gramos).strip() != ''
+    if es_pesado:
+        if isinstance(peso_gramos, bool):
+            raise ValidationError("El peso en gramos de la balanza es inválido.")
+        try:
+            gramos_int = int(peso_gramos)
+        except (ValueError, TypeError):
+            raise ValidationError("El peso en gramos de la balanza debe ser un entero válido.")
+        if not (1 <= gramos_int <= 50000):
+            raise ValidationError("El peso en gramos de la balanza debe estar entre 1 g y 50.000 g.")
+        precio_calculado = (precio_base_bd * Decimal(str(gramos_int)) / Decimal('1000')).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        if precio_base_bd > Decimal('0') and precio_calculado < Decimal('1'):
+            precio_calculado = Decimal('1')
+        precio_final = precio_calculado
+        es_especial = True
+        motivo_final = f"Balanza: {gramos_int}g (base ${int(precio_base_bd):,}/kg)"[:200]
+        autorizador = usuario if (usuario and usuario.is_authenticated) else None
 
     # Caso A: Se solicitó aplicación de Convenio / Precio Especial registrado (RF07.5)
 
@@ -322,6 +343,8 @@ def validar_y_calcular_precio_linea(
 
 
             precio_final = Decimal(str(conv.precio))
+            if es_pesado:
+                precio_final = max(Decimal('1'), (conv.precio * gramos_int / 1000).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
             es_especial = True
 
@@ -345,7 +368,7 @@ def validar_y_calcular_precio_linea(
 
     # Caso B: Se solicitó precio manual / condición comercial autorizada (RF07.3)
 
-    elif precio_solicitado is not None:
+    elif not es_pesado and precio_solicitado is not None:
 
         try:
 
@@ -534,195 +557,106 @@ def registrar_precio_especial_auditoria(venta, detalle_venta, calculo_dict):
 
 # ==============================================================================
 
-def generar_contenido_ticket_cocina(pedido, items_cocina, es_reimpresion=False, num_reimpresion=0, usuario_reimpresion=None):
-
-    """
-
-    Genera el formato de texto estructurado para el Ticket de Cocina Caliente (RF08.2).
-
-    Incluye código, modalidad (Mesa / Venta Rápida), fecha/hora, ronda, productos de elaboración,
-
-    cantidades y observaciones individuales (RF12).
-
-    """
-
+def _generar_contenido_ticket_estacion(
+    pedido,
+    items,
+    titulo_estacion,
+    encabezado_items,
+    etiqueta_total,
+    local_default,
+    incluir_obs_general=False,
+    es_reimpresion=False,
+    num_reimpresion=0,
+    usuario_reimpresion=None,
+):
+    """Genera el formato de texto estructurado compartido para tickets de Cocina y Barra."""
     venta = pedido.venta
-
-    local_nom = venta.punto_venta.nombre if venta.punto_venta else "Restaurante Parque Safari"
-
+    local_nom = venta.punto_venta.nombre if venta.punto_venta else local_default
     if venta.modalidad == 'MESA' and venta.mesa:
-
         mesa_txt = f"Mesa: {venta.mesa.identificador} (Salón)"
-
     else:
-
         mesa_txt = "Retiro Rápido / Mostrador"
 
-    rondas_total = venta.pedidos.count()
-
-    num_ronda = list(venta.pedidos.order_by('id').values_list('id', flat=True)).index(pedido.id) + 1 if pedido.id else rondas_total
-
-    hora_str = timezone.localtime(pedido.creado_en).strftime("%d/%m/%Y %H:%M:%S") if pedido.creado_en else timezone.localtime().strftime("%d/%m/%Y %H:%M:%S")
-
-
+    pedido_ids = list(venta.pedidos.order_by('id').values_list('id', flat=True))
+    rondas_total = len(pedido_ids)
+    num_ronda = pedido_ids.index(pedido.id) + 1 if pedido.id and pedido.id in pedido_ids else rondas_total
+    hora_str = (
+        timezone.localtime(pedido.creado_en).strftime("%d/%m/%Y %H:%M:%S")
+        if pedido.creado_en
+        else timezone.localtime().strftime("%d/%m/%Y %H:%M:%S")
+    )
 
     lineas = []
-
     if es_reimpresion:
-
         u_nom = usuario_reimpresion.get_full_name() or usuario_reimpresion.username if usuario_reimpresion else "Supervisión"
-
         lineas.append("****************************************")
-
         lineas.append(f"*** COPIA DE REIMPRESIÓN #{num_reimpresion} ***")
-
         lineas.append(f"*** {timezone.localtime().strftime('%d/%m/%Y %H:%M:%S')} | Por: {u_nom} ***")
-
         lineas.append("****************************************")
 
-
-
     lineas.append("========================================")
-
-    lineas.append("     PARQUE SAFARI - COMANDA COCINA     ")
-
+    lineas.append(titulo_estacion)
     lineas.append(f"Local: {local_nom}")
-
     lineas.append(f"Comanda #{pedido.id:04d} | Ronda #{num_ronda}")
-
     lineas.append(f"Ubicación: {mesa_txt}")
-
     lineas.append(f"Fecha/Hora: {hora_str}")
-
     lineas.append("========================================")
-
-    lineas.append("CANT  PRODUCTO / ELABORACIÓN")
-
+    lineas.append(encabezado_items)
     lineas.append("----------------------------------------")
-
-
 
     total_unidades = 0
-
-    for d in items_cocina:
-
+    for d in items:
         p_nom = d.producto.nombre
-
         total_unidades += d.cantidad
-
         lineas.append(f" {d.cantidad:>2}x  {p_nom[:32]}")
-
         if d.observaciones and d.observaciones.strip():
-
             lineas.append(f"      Nota: {d.observaciones.strip()[:60]}")
 
-
-
     lineas.append("----------------------------------------")
-
-    lineas.append(f"TOTAL PRODUCTOS COCINA: {total_unidades} unid.")
-
-    if pedido.observaciones and pedido.observaciones.strip():
-
+    lineas.append(f"{etiqueta_total}: {total_unidades} unid.")
+    if incluir_obs_general and pedido.observaciones and pedido.observaciones.strip():
         lineas.append(f"Obs. General: {pedido.observaciones.strip()[:70]}")
-
     lineas.append("========================================")
-
     return "\n".join(lineas)
 
 
-
+def generar_contenido_ticket_cocina(pedido, items_cocina, es_reimpresion=False, num_reimpresion=0, usuario_reimpresion=None):
+    """
+    Genera el formato de texto estructurado para el Ticket de Cocina Caliente (RF08.2).
+    Incluye código, modalidad (Mesa / Venta Rápida), fecha/hora, ronda, productos de elaboración,
+    cantidades y observaciones individuales (RF12).
+    """
+    return _generar_contenido_ticket_estacion(
+        pedido=pedido,
+        items=items_cocina,
+        titulo_estacion="     PARQUE SAFARI - COMANDA COCINA     ",
+        encabezado_items="CANT  PRODUCTO / ELABORACIÓN",
+        etiqueta_total="TOTAL PRODUCTOS COCINA",
+        local_default="Restaurante Parque Safari",
+        incluir_obs_general=True,
+        es_reimpresion=es_reimpresion,
+        num_reimpresion=num_reimpresion,
+        usuario_reimpresion=usuario_reimpresion,
+    )
 
 
 def generar_contenido_ticket_barra(pedido, items_barra, es_reimpresion=False, num_reimpresion=0, usuario_reimpresion=None):
-
     """
-
     Genera el formato de texto estructurado para el Ticket de Barra / Cafetería / Snacks (RF08.3).
-
     Incluye productos terminados, bebidas, cafés, snacks o tickets de juegos.
-
     """
-
-    venta = pedido.venta
-
-    local_nom = venta.punto_venta.nombre if venta.punto_venta else "Barra Parque Safari"
-
-    if venta.modalidad == 'MESA' and venta.mesa:
-
-        mesa_txt = f"Mesa: {venta.mesa.identificador} (Salón)"
-
-    else:
-
-        mesa_txt = "Retiro Rápido / Mostrador"
-
-    rondas_total = venta.pedidos.count()
-
-    num_ronda = list(venta.pedidos.order_by('id').values_list('id', flat=True)).index(pedido.id) + 1 if pedido.id else rondas_total
-
-    hora_str = timezone.localtime(pedido.creado_en).strftime("%d/%m/%Y %H:%M:%S") if pedido.creado_en else timezone.localtime().strftime("%d/%m/%Y %H:%M:%S")
-
-
-
-    lineas = []
-
-    if es_reimpresion:
-
-        u_nom = usuario_reimpresion.get_full_name() or usuario_reimpresion.username if usuario_reimpresion else "Supervisión"
-
-        lineas.append("****************************************")
-
-        lineas.append(f"*** COPIA DE REIMPRESIÓN #{num_reimpresion} ***")
-
-        lineas.append(f"*** {timezone.localtime().strftime('%d/%m/%Y %H:%M:%S')} | Por: {u_nom} ***")
-
-        lineas.append("****************************************")
-
-
-
-    lineas.append("========================================")
-
-    lineas.append("      PARQUE SAFARI - COMANDA BARRA     ")
-
-    lineas.append(f"Local: {local_nom}")
-
-    lineas.append(f"Comanda #{pedido.id:04d} | Ronda #{num_ronda}")
-
-    lineas.append(f"Ubicación: {mesa_txt}")
-
-    lineas.append(f"Fecha/Hora: {hora_str}")
-
-    lineas.append("========================================")
-
-    lineas.append("CANT  BEBIDA / CAFETERÍA / SNACK")
-
-    lineas.append("----------------------------------------")
-
-
-
-    total_unidades = 0
-
-    for d in items_barra:
-
-        p_nom = d.producto.nombre
-
-        total_unidades += d.cantidad
-
-        lineas.append(f" {d.cantidad:>2}x  {p_nom[:32]}")
-
-        if d.observaciones and d.observaciones.strip():
-
-            lineas.append(f"      Nota: {d.observaciones.strip()[:60]}")
-
-
-
-    lineas.append("----------------------------------------")
-
-    lineas.append(f"TOTAL PRODUCTOS BARRA: {total_unidades} unid.")
-
-    lineas.append("========================================")
-
-    return "\n".join(lineas)
+    return _generar_contenido_ticket_estacion(
+        pedido=pedido,
+        items=items_barra,
+        titulo_estacion="      PARQUE SAFARI - COMANDA BARRA     ",
+        encabezado_items="CANT  BEBIDA / CAFETERÍA / SNACK",
+        etiqueta_total="TOTAL PRODUCTOS BARRA",
+        local_default="Barra Parque Safari",
+        incluir_obs_general=False,
+        es_reimpresion=es_reimpresion,
+        num_reimpresion=num_reimpresion,
+        usuario_reimpresion=usuario_reimpresion,
+    )
 
 
 
@@ -825,22 +759,26 @@ def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpre
     lineas.append("----------------------------------------")
 
     subtotal_consumo = venta.get_subtotal_consumo() if hasattr(venta, 'get_subtotal_consumo') else (subtotal_items or venta.total)
+    subtotal_entero = int(round(Decimal(str(subtotal_consumo))))
+    _, iva_entero = desglosar_consumo_con_iva(subtotal_consumo)
+    neto_entero = subtotal_entero - int(iva_entero)
+    abonado = venta.monto_abonado_parcial
+    bonificacion = subtotal_items - subtotal_consumo - abonado
+    if bonificacion > 0:
+        lineas.append(f"Bonificación de boleta: -${int(bonificacion):,}".replace(",", "."))
+    if abonado:
+        lineas.append(f"Abonos parciales previos: -${int(abonado):,}".replace(",", "."))
+        lineas.append("Saldo liquidado en este comprobante:")
 
-    neto_calculado = venta.get_monto_neto() if hasattr(venta, 'get_monto_neto') else round(subtotal_consumo / Decimal('1.19'), 2)
-
-    iva_calculado = venta.get_monto_iva() if hasattr(venta, 'get_monto_iva') else round(subtotal_consumo * Decimal('19') / Decimal('119'), 0)
-
-
-
-    sub_str = f"${int(subtotal_consumo):,}".replace(",", ".")
+    sub_str = f"${subtotal_entero:,}".replace(",", ".")
 
     lineas.append(f"Subtotal Consumo:           {sub_str:>16}")
 
-    neto_str = f"${int(neto_calculado):,}".replace(",", ".")
+    neto_str = f"${neto_entero:,}".replace(",", ".")
 
     lineas.append(f"Neto Afecto (19% IVA):      {neto_str:>16}")
 
-    iva_str = f"${int(iva_calculado):,}".replace(",", ".")
+    iva_str = f"${iva_entero:,}".replace(",", ".")
 
     lineas.append(f"IVA 19% (Gastronomía):      {iva_str:>16}")
 
@@ -1294,7 +1232,35 @@ def reintentar_despacho_impresion(ticket, usuario=None):
 
 
 
-def emitir_tickets_comanda(pedido, usuario_emisor=None):
+def despachar_impresiones_tickets(tickets, usuario_emisor=None):
+
+    """
+
+    Despacha una lista de tickets a sus impresoras respectivas fuera de transacciones atómicas.
+
+    Tolera None o listas vacías retornando siempre una lista de resultados.
+
+    """
+
+    if not tickets:
+
+        return []
+
+    resultados = []
+
+    for ticket in tickets:
+
+        if ticket:
+
+            resultados.append(enviar_a_impresora(ticket, usuario=usuario_emisor))
+
+    return resultados
+
+
+
+
+
+def emitir_tickets_comanda(pedido, usuario_emisor=None, despachar_tcp=True):
 
     """
 
@@ -1368,11 +1334,13 @@ def emitir_tickets_comanda(pedido, usuario_emisor=None):
 
         )
 
-        res_coc = enviar_a_impresora(ticket_coc, usuario=usuario_emisor)
-
         tickets_creados.append(ticket_coc)
 
-        despachos.append(res_coc)
+        if despachar_tcp:
+
+            res_coc = enviar_a_impresora(ticket_coc, usuario=usuario_emisor)
+
+            despachos.append(res_coc)
 
 
 
@@ -1404,11 +1372,13 @@ def emitir_tickets_comanda(pedido, usuario_emisor=None):
 
         )
 
-        res_bar = enviar_a_impresora(ticket_bar, usuario=usuario_emisor)
-
         tickets_creados.append(ticket_bar)
 
-        despachos.append(res_bar)
+        if despachar_tcp:
+
+            res_bar = enviar_a_impresora(ticket_bar, usuario=usuario_emisor)
+
+            despachos.append(res_bar)
 
 
 
@@ -1430,7 +1400,7 @@ def emitir_tickets_comanda(pedido, usuario_emisor=None):
 
 
 
-def emitir_comprobante_venta(venta, usuario_emisor=None):
+def emitir_comprobante_venta(venta, usuario_emisor=None, despachar_tcp=True):
 
     """
 
@@ -1470,7 +1440,9 @@ def emitir_comprobante_venta(venta, usuario_emisor=None):
 
     )
 
-    enviar_a_impresora(ticket_comp, usuario=usuario_emisor)
+    if despachar_tcp:
+
+        enviar_a_impresora(ticket_comp, usuario=usuario_emisor)
 
     return ticket_comp
 
@@ -1626,11 +1598,11 @@ def registrar_consumo_interno(empleado, punto_venta, items, usuario_registro=Non
         if total <= 0 or total > Decimal('99999999.99'):
             raise ValidationError('El total del consumo está fuera del rango permitido.')
         es_admin = bool(usuario_registro and (usuario_registro.is_superuser or getattr(getattr(usuario_registro, 'perfil', None), 'rol', '') == 'ADMINISTRADOR'))
+        if usuario_registro and usuario_registro.pk == empleado_obj.pk and not es_admin:
+            raise ValidationError('Control interno anti-fraude: no está permitido auto-otorgarse consumos internos sin Administración.')
         saldo = Decimal('0')
         if tipo_consumo == 'FIADO':
-            if usuario_registro and usuario_registro.pk == empleado_obj.pk and not es_admin:
-                raise ValidationError('Control interno anti-fraude: no está permitido auto-otorgarse fiados sin Administración.')
-            saldo = ConsumoInterno.objects.filter(empleado=empleado_obj, estado='REGISTRADO').aggregate(s=Sum('total'))['s'] or Decimal('0')
+            saldo = ConsumoInterno.objects.filter(empleado=empleado_obj, estado='REGISTRADO', tipo_consumo='FIADO').aggregate(s=Sum('total'))['s'] or Decimal('0')
             if saldo + total > Decimal('100000') and not es_admin:
                 raise ValidationError('El consumo supera el límite de crédito de $100.000 CLP. Requiere autorización de Administración.')
         consumo = ConsumoInterno.objects.create(empleado=empleado_obj, punto_venta=pv_obj, caja=caja, registrado_por=usuario_registro, tipo_consumo=tipo_consumo, total=total, observaciones=str(observaciones or '').strip()[:500])
@@ -1665,7 +1637,9 @@ def liquidar_consumos_por_planilla(consumos_ids, supervisor=None):
 
         id__in=consumos_ids,
 
-        estado='REGISTRADO'
+        estado='REGISTRADO',
+
+        tipo_consumo='FIADO',
 
     ).update(
 
@@ -1929,8 +1903,10 @@ def registrar_entrega_pedido(pedido_or_id, usuario_entrega=None, ticket=None, ob
 
 
         pedido.estado = 'ENTREGADO'
-        pedido.estado_cocina = 'ENTREGADO'
-        pedido.estado_barra = 'ENTREGADO'
+        if pedido.estado_cocina != 'CANCELADO':
+            pedido.estado_cocina = 'ENTREGADO'
+        if pedido.estado_barra != 'CANCELADO':
+            pedido.estado_barra = 'ENTREGADO'
 
         pedido.save(update_fields=['estado', 'estado_cocina', 'estado_barra', 'actualizado_en'])
 
@@ -2125,20 +2101,22 @@ def calcular_tiempos_promedio_local(punto_venta=None, fecha=None, pedidos_qs=Non
 
 
     if pedidos_qs is not None:
-
         qs = pedidos_qs
-
+        if hasattr(qs, '_prefetch_related_lookups') and hasattr(qs, 'prefetch_related'):
+            lookups = getattr(qs, '_prefetch_related_lookups', ()) or ()
+            tiene_entregas = any(
+                (lk == 'entregas') or (getattr(lk, 'prefetch_to', None) == 'entregas')
+                for lk in lookups
+            )
+            if not tiene_entregas:
+                qs = qs.prefetch_related('entregas')
     else:
-
-        qs = Pedido.objects.all().select_related('venta', 'venta__punto_venta', 'venta__mesa', 'venta__mesa__punto_venta').prefetch_related('entregas')
-
+        qs = Pedido.objects.prefetch_related('entregas')
         if punto_venta:
-
             qs = qs.filter(models.Q(venta__punto_venta=punto_venta) | models.Q(venta__mesa__punto_venta=punto_venta))
-
         if fecha:
-
-            qs = qs.filter(creado_en__date=fecha)
+            inicio_dt, fin_dt = _rango_dt_local(fecha, fecha)
+            qs = qs.filter(creado_en__gte=inicio_dt, creado_en__lt=fin_dt)
 
 
 
@@ -2324,6 +2302,165 @@ def validar_ocupacion_mesa(mesa, permitir_si_misma_venta=None):
 
 
 
+def _parsear_decimal_finito(raw_val):
+    """Parsea un Decimal finito y retorna None si el valor es vacío, NaN o Infinity."""
+    if raw_val is None or str(raw_val).strip() == '':
+        return None
+    try:
+        dec = Decimal(str(raw_val).strip())
+        return dec if dec.is_finite() else None
+    except Exception:
+        return None
+
+
+def _parsear_monto_propina_seguro(monto_propina_raw, base_consumo):
+    """Parsea monto manual de propina rechazando NaN, Infinity o valores negativos."""
+    try:
+        dec = Decimal(str(monto_propina_raw).strip())
+        if not dec.is_finite() or dec < Decimal('0'):
+            return Decimal('0'), 0
+        tope = max(Decimal('1000000'), Decimal(str(base_consumo or 0)) * Decimal('10'))
+        dec = min(dec, tope)
+        pct = int(round((dec / base_consumo) * Decimal('100'))) if base_consumo > 0 else 0
+        return dec, min(pct, 1000)
+    except Exception:
+        return Decimal('0'), 0
+
+
+def _validar_jornada_y_caja_abierta_local(punto_venta, caja_asignada=None, exigir_caja_asignada=False, lock=False):
+    """
+    Valida de forma uniforme si el local posee una Jornada operativa ABIERTA hoy y una Caja ABIERTA.
+    Nunca autocrea jornadas; devuelve `(jornada, caja, error_msg)` para bloquear atención sin apertura.
+    """
+    hoy = timezone.localdate()
+    jornada_qs = Jornada.objects.select_for_update() if lock else Jornada.objects
+    jornada = jornada_qs.filter(estado='ABIERTA', fecha=hoy).first()
+    if not jornada:
+        return (
+            None,
+            None,
+            "No hay una jornada operativa abierta hoy. Solicita al cajero o administrador abrir jornada y caja antes de atender.",
+        )
+
+    if exigir_caja_asignada:
+        if (
+            caja_asignada is not None
+            and caja_asignada.jornada_id == jornada.id
+            and caja_asignada.estado == 'ABIERTA'
+            and (not punto_venta or caja_asignada.punto_venta_id == punto_venta.id)
+        ):
+            return jornada, caja_asignada, None
+        return (
+            jornada,
+            None,
+            "Debes abrir tu caja operativa antes de atender clientes, asignar mesas o emitir tickets.",
+        )
+
+    cajas_qs = Caja.objects.select_for_update() if lock else Caja.objects
+    caja = cajas_qs.filter(punto_venta=punto_venta, jornada=jornada, estado='ABIERTA').first()
+    if not caja:
+        caja_cerrada = Caja.objects.filter(punto_venta=punto_venta, jornada=jornada, estado='CERRADA').exists()
+        if caja_cerrada:
+            return (
+                jornada,
+                None,
+                "La caja del local está cerrada. Solicita al cajero abrir caja antes de atender mesas o emitir comandas.",
+            )
+        return (
+            jornada,
+            None,
+            "No hay ninguna caja abierta en este local. Solicita al cajero abrir caja antes de atender mesas o emitir comandas.",
+        )
+    return jornada, caja, None
+
+
+@transaction.atomic
+def operar_mesa(accion, mesa_id, local, usuario, datos, caja_asignada=None, desde_caja=False):
+    if not str(mesa_id).isdigit():
+        raise ValidationError("Debes especificar una mesa válida para operar.")
+    mesa = Mesa.objects.select_for_update().filter(pk=mesa_id, punto_venta=local).first()
+    if not mesa:
+        raise ValidationError("La mesa solicitada no existe o no pertenece a este local.")
+    if accion == 'liberar_mesa':
+        exito, mensaje = liberar_mesa_operativa(mesa, usuario=usuario)
+        if not exito:
+            raise ValidationError(mensaje)
+        return {'mensaje': mensaje, 'error': None}, None
+
+    if caja_asignada:
+        caja_asignada = Caja.objects.select_for_update().get(pk=caja_asignada.pk)
+    jornada, caja, error = _validar_jornada_y_caja_abierta_local(local, caja_asignada, desde_caja, lock=True)
+    if error:
+        raise ValidationError(error)
+    if accion == 'ocupar_mesa':
+        validar_ocupacion_mesa(mesa)
+        mesa.ocupar()
+        return {'mesa_id': mesa.pk, 'estado': mesa.estado, 'mensaje': f"Mesa {mesa.identificador} asignada y ocupada."}, None
+
+    venta = Venta.objects.select_for_update().filter(
+        mesa=mesa, punto_venta=local, estado='ABIERTA', fecha_hora__date=jornada.fecha
+    ).first()
+    if not venta:
+        raise ValidationError(f"La {mesa.identificador} no tiene consumos pendientes por cobrar hoy.")
+    if not desde_caja and caja.pk != venta.caja_id:
+        caja = Caja.objects.select_for_update().filter(
+            pk=venta.caja_id, punto_venta=local, jornada=jornada, estado='ABIERTA'
+        ).first() or caja
+    metodo = (datos.get('metodo_pago') or datos.get('pos_metodo_pago') or 'EFECTIVO').upper()
+    if metodo not in dict(Venta.METODOS_PAGO):
+        if not desde_caja:
+            raise ValidationError(f"Método de pago '{metodo}' no permitido.")
+        metodo = 'EFECTIVO'
+    return _liquidar_cuenta_mesa(venta, mesa, caja, usuario, datos, metodo)
+
+
+def _liquidar_cuenta_mesa(venta, mesa, caja, usuario, datos, metodo):
+    from django.db.models import Q
+
+    monto = _parsear_decimal_finito(datos.get('monto_pago'))
+    parcial = monto is not None and 0 < monto < venta.total
+    consumo = monto if parcial else venta.total
+    pct_raw = datos.get('porcentaje_propina')
+    if pct_raw is not None and pct_raw.strip():
+        try:
+            porcentaje = max(0, min(100, int(pct_raw)))
+        except ValueError:
+            porcentaje = 0
+        propina = Decimal(round(consumo * porcentaje / 100))
+    elif datos.get('monto_propina', '').strip():
+        propina, porcentaje = _parsear_monto_propina_seguro(datos['monto_propina'], consumo)
+    else:
+        porcentaje = 10 if datos.get('incluir_propina') in ('1', 'true', 'on') else 0
+        propina = Decimal(round(consumo * porcentaje / 100))
+    promo_moneda = venta.detalles.filter(Q(producto__tipo_oferta='SEGUNDA_1') | Q(precio_aplicado__in=[1, 5])).exists()
+    total, ajuste = calcular_redondeo_ley_20956(consumo + propina, metodo, tiene_promo_moneda_fisica=promo_moneda)
+    cobro = Venta(venta_origen=venta, punto_venta=mesa.punto_venta, modalidad='MESA', mesa=mesa) if parcial else venta
+    cobro.caja = caja
+    cobro.cajero_id = caja.cajero_id
+    cobro.propina = propina
+    cobro.porcentaje_propina = porcentaje
+    cobro.total_sin_redondeo = consumo + propina
+    cobro.redondeo_ley_20956 = ajuste
+    cobro.total = total
+    cobro.metodo_pago = metodo
+    cobro.estado = 'PAGADA'
+    cobro.save()
+    if parcial:
+        venta.total -= consumo
+        venta.total_sin_redondeo = venta.total
+        venta.monto_abonado_parcial += consumo
+        venta.save(update_fields=['total', 'total_sin_redondeo', 'monto_abonado_parcial'])
+        mesa.estado = 'OCUPADA'
+        mesa.save(update_fields=['estado'])
+        respuesta = {'es_parcial': True, 'saldo_restante': float(venta.total), 'propina': float(propina),
+                     'mensaje': f"Abono parcial de ${int(total):,} CLP registrado para {mesa.identificador}. Saldo pendiente: ${int(venta.total):,} CLP."}
+    else:
+        mesa.liberar()
+        respuesta = {'total': float(total), 'mensaje': f"¡Mesa {mesa.identificador} cobrada exitosamente (${int(total):,} CLP - {metodo}) y liberada!"}
+    respuesta['venta_id'] = cobro.pk
+    return respuesta, emitir_comprobante_venta(cobro, usuario_emisor=usuario, despachar_tcp=False)
+
+
 def liberar_mesa_operativa(mesa, usuario=None, forzar=False):
 
     """
@@ -2388,7 +2525,7 @@ def calcular_metricas_ocupacion_local(punto_venta=None):
 
     """
 
-    from ventas.models import Mesa
+    from ventas.models import Mesa, Venta
 
     qs = Mesa.objects.all()
 
@@ -2398,7 +2535,9 @@ def calcular_metricas_ocupacion_local(punto_venta=None):
 
 
 
-    total_mesas = qs.count()
+    mesas = list(qs)
+
+    total_mesas = len(mesas)
 
     mesas_libres = 0
 
@@ -2412,7 +2551,31 @@ def calcular_metricas_ocupacion_local(punto_venta=None):
 
 
 
-    for m in qs:
+    ventas_abiertas = {}
+
+    if mesas:
+
+        for v in (
+
+            Venta.objects.filter(estado='ABIERTA', mesa_id__in=[m.id for m in mesas])
+
+            .order_by('-fecha_hora')
+
+            .values('mesa_id', 'fecha_hora')
+
+        ):
+
+            ventas_abiertas.setdefault(v['mesa_id'], v['fecha_hora'])
+
+
+
+    ahora = timezone.now()
+
+    tz_actual = timezone.get_current_timezone()
+
+
+
+    for m in mesas:
 
         if m.estado == 'INACTIVA':
 
@@ -2422,15 +2585,27 @@ def calcular_metricas_ocupacion_local(punto_venta=None):
 
             mesas_reservadas += 1
 
-        elif m.esta_ocupada():
+        elif m.estado == 'OCUPADA' or m.id in ventas_abiertas:
 
             mesas_ocupadas += 1
 
-            dur = m.get_duracion_ocupacion_minutos()
+            inicio = m.fecha_ocupacion or ventas_abiertas.get(m.id)
 
-            if dur is not None:
+            if inicio:
 
-                duraciones_min.append(dur)
+                ahora_cmp = ahora
+
+                if timezone.is_naive(ahora_cmp) and timezone.is_aware(inicio):
+
+                    ahora_cmp = timezone.make_aware(ahora_cmp, tz_actual)
+
+                elif timezone.is_aware(ahora_cmp) and timezone.is_naive(inicio):
+
+                    inicio = timezone.make_aware(inicio, tz_actual)
+
+                delta = ahora_cmp - inicio
+
+                duraciones_min.append(max(0.0, round(delta.total_seconds() / 60.0, 1)))
 
         else:
 
@@ -2472,6 +2647,64 @@ def calcular_metricas_ocupacion_local(punto_venta=None):
 
 
 
+def _rango_dt_local(fecha_inicio, fecha_fin):
+    """Retorna límites [inicio_dt, fin_dt) en zona horaria local para filtros DateTimeField."""
+    import datetime
+    tz_local = timezone.get_current_timezone()
+    inicio_dt = timezone.make_aware(datetime.datetime.combine(fecha_inicio, datetime.time.min), tz_local)
+    fin_dt = timezone.make_aware(
+        datetime.datetime.combine(fecha_fin + datetime.timedelta(days=1), datetime.time.min),
+        tz_local,
+    )
+    return inicio_dt, fin_dt
+
+
+def _inicio_ultimos_15_meses(hoy=None):
+    """Retorna el inicio del mes calendario ubicado 14 meses atrás (15 meses inclusive)."""
+    import datetime
+    hoy = hoy or timezone.localdate()
+    mes_idx = (hoy.year * 12 + (hoy.month - 1)) - 14
+    anio, mes0 = divmod(mes_idx, 12)
+    return timezone.make_aware(
+        datetime.datetime(anio, mes0 + 1, 1, 0, 0, 0),
+        timezone.get_current_timezone(),
+    )
+
+
+def _totales_efectivo_por_caja(cajas):
+    """Agrupa totales de ventas pagadas en efectivo por caja en una sola consulta SQL."""
+    if not cajas:
+        return {}
+    return {
+        row['caja_id']: row['total'] or Decimal('0')
+        for row in Venta.objects.filter(
+            caja__in=cajas,
+            estado='PAGADA',
+            metodo_pago='EFECTIVO',
+        ).values('caja_id').annotate(total=Sum('total'))
+    }
+
+
+def desglosar_consumo_con_iva(consumo):
+    """Neto con centavos para el modelo e IVA al peso para la boleta CLP."""
+    iva = consumo * Decimal('19') / Decimal('119')
+    return round(consumo - iva, 2), round(iva)
+
+
+def distribuir_consumo_por_linea(venta):
+    """Distribye el cobro sobre las líneas auditadas, sin perder pesos por redondeo."""
+    origen = venta.venta_origen if venta.venta_origen_id else venta
+    detalles = sorted(origen.detalles.all(), key=lambda d: d.pk)
+    bruto = sum(d.subtotal for d in detalles)
+    consumo = venta.get_subtotal_consumo()
+    acumulado = asignado = 0
+    for d in detalles:
+        acumulado += d.subtotal
+        hasta = round(consumo * acumulado / bruto) if bruto else 0
+        yield d, hasta - asignado
+        asignado = hasta
+
+
 def calcular_desglose_tributario_ventas(ventas_qs):
     """
     Separa el total cobrado en consumo afecto bruto, neto sin IVA (19%), IVA débito fiscal,
@@ -2490,8 +2723,8 @@ def calcular_desglose_tributario_ventas(ventas_qs):
     tot_redondeo = agg['total_red'] or Decimal('0')
     tot_sin_red = agg['total_sin_red'] or Decimal('0')
     consumo_bruto = max(Decimal('0'), tot_recaudado - tot_propinas - tot_redondeo)
-    neto_sin_iva = (consumo_bruto / Decimal('1.19')).quantize(Decimal('1'))
-    iva_debito = consumo_bruto - neto_sin_iva
+    _, iva_debito = desglosar_consumo_con_iva(consumo_bruto)
+    neto_sin_iva = consumo_bruto - iva_debito
     return {
         'total_recaudado': tot_recaudado,
         'total_consumo_bruto': consumo_bruto,
@@ -2505,9 +2738,9 @@ def calcular_desglose_tributario_ventas(ventas_qs):
 
 def estimar_ganancia_neta_serie(total, propinas=0, redondeo=0, factor_margen=0.46):
     """Estima ganancia sobre consumo neto sin IVA, excluyendo propinas y redondeo legal."""
-    consumo_bruto = max(0.0, float(total or 0) - float(propinas or 0) - float(redondeo or 0))
-    neto_sin_iva = round(consumo_bruto / 1.19)
-    return int(round(neto_sin_iva * float(factor_margen)))
+    consumo_bruto = max(Decimal('0'), Decimal(str(total or 0)) - Decimal(str(propinas or 0)) - Decimal(str(redondeo or 0)))
+    _, iva = desglosar_consumo_con_iva(consumo_bruto)
+    return round((consumo_bruto - iva) * Decimal(str(factor_margen)))
 
 
 def generar_reporte_estadistico_integral(
@@ -2637,25 +2870,16 @@ def generar_reporte_estadistico_integral(
 
 
     # 3. Base QuerySet de Ventas Pagadas (excluye estrictamente ventas anuladas)
-
+    inicio_dt, fin_dt = _rango_dt_local(fecha_inicio, fecha_fin)
     ventas_base = Venta.objects.filter(
-
         estado='PAGADA',
-
-        fecha_hora__date__gte=fecha_inicio,
-
-        fecha_hora__date__lte=fecha_fin
-
+        fecha_hora__gte=inicio_dt,
+        fecha_hora__lt=fin_dt,
     )
-
     anuladas_base = Venta.objects.filter(
-
         estado='ANULADA',
-
-        fecha_hora__date__gte=fecha_inicio,
-
-        fecha_hora__date__lte=fecha_fin
-
+        fecha_hora__gte=inicio_dt,
+        fecha_hora__lt=fin_dt,
     )
 
 
@@ -2700,7 +2924,7 @@ def generar_reporte_estadistico_integral(
 
     total_redondeo = desglose_trib['total_redondeo']
 
-    cantidad_ventas = ventas_base.count()
+    cantidad_ventas = ventas_base.filter(venta_origen__isnull=True).count()
 
     cantidad_anuladas = anuladas_base.count()
 
@@ -2769,18 +2993,22 @@ def generar_reporte_estadistico_integral(
 
 
     # Precios especiales y convenios (RF07)
-
-    detalles_especiales = DetalleVenta.objects.filter(venta__in=ventas_base, es_precio_especial=True)
-
-    total_items_precio_especial = detalles_especiales.count()
-
-    ahorro_descuentos = Decimal('0')
-
-    for de in detalles_especiales:
-
-        if de.precio_original and de.precio_original > de.precio_aplicado:
-
-            ahorro_descuentos += (de.precio_original - de.precio_aplicado) * de.cantidad
+    from django.db.models import DecimalField, ExpressionWrapper, F
+    agg_esp = DetalleVenta.objects.filter(
+        venta__in=ventas_base,
+        es_precio_especial=True,
+    ).aggregate(
+        total_items=Count('id'),
+        ahorro=Sum(
+            ExpressionWrapper(
+                (F('precio_original') - F('precio_aplicado')) * F('cantidad'),
+                output_field=DecimalField(max_digits=14, decimal_places=2),
+            ),
+            filter=Q(precio_original__isnull=False, precio_original__gt=F('precio_aplicado')),
+        ),
+    )
+    total_items_precio_especial = agg_esp['total_items'] or 0
+    ahorro_descuentos = agg_esp['ahorro'] or Decimal('0')
 
 
 
@@ -2788,54 +3016,29 @@ def generar_reporte_estadistico_integral(
 
     # Incluye históricos y productos desactivados para no alterar la contabilidad histórica
 
-    ranking_qs = (
-
-        DetalleVenta.objects.filter(venta__in=ventas_base)
-
-        .values('producto_id', 'producto__nombre', 'producto__categoria__nombre', 'producto__activo')
-
-        .annotate(
-
-            total_unidades=Sum('cantidad'),
-
-            total_recaudado=Sum('subtotal')
-
-        )
-
-        .order_by('-total_unidades', '-total_recaudado')[:10]
-
-    )
-
-    ranking_productos = []
-
-    for r in ranking_qs:
-
-        ranking_productos.append({
-
-            'producto_id': r['producto_id'],
-
-            'nombre': r['producto__nombre'],
-
-            'categoria': r['producto__categoria__nombre'] or "Sin Categoría",
-
-            'activo': r['producto__activo'],
-
-            'total_unidades': r['total_unidades'],
-
-            'total_recaudado': int(r['total_recaudado']),
-
-        })
-
-
+    from django.db.models import Prefetch
+    ranking = {}
+    detalles_reporte = DetalleVenta.objects.select_related('producto__categoria')
+    for cobro in ventas_base.select_related('venta_origen').prefetch_related(
+        Prefetch('detalles', queryset=detalles_reporte),
+        Prefetch('venta_origen__detalles', queryset=detalles_reporte),
+    ).iterator(chunk_size=250):
+        for detalle, monto in distribuir_consumo_por_linea(cobro):
+            producto = detalle.producto
+            fila = ranking.setdefault(producto.pk, {
+                'producto_id': producto.pk, 'nombre': producto.nombre,
+                'categoria': producto.categoria.nombre if producto.categoria_id else "Sin Categoría",
+                'activo': producto.activo, 'total_unidades': 0, 'total_recaudado': 0,
+            })
+            if not cobro.venta_origen_id:
+                fila['total_unidades'] += detalle.cantidad
+            fila['total_recaudado'] += monto
+    ranking_productos = sorted(ranking.values(), key=lambda r: (-r['total_unidades'], -r['total_recaudado'], r['producto_id']))[:10]
 
     # 6. Tiempos de atención (RF18.5)
-
     pedidos_qs = Pedido.objects.filter(
-
-        creado_en__date__gte=fecha_inicio,
-
-        creado_en__date__lte=fecha_fin
-
+        creado_en__gte=inicio_dt,
+        creado_en__lt=fin_dt,
     ).select_related('venta', 'venta__punto_venta', 'venta__mesa').prefetch_related('entregas')
 
     if pv_obj:
@@ -2862,10 +3065,9 @@ def generar_reporte_estadistico_integral(
 
     }
 
-    ventas_totales_chart = Venta.objects.filter(estado='PAGADA')
-
+    hace_15_meses = _inicio_ultimos_15_meses(hoy)
+    ventas_totales_chart = Venta.objects.filter(estado='PAGADA', fecha_hora__gte=hace_15_meses)
     if pv_obj:
-
         ventas_totales_chart = ventas_totales_chart.filter(punto_venta=pv_obj)
 
 
@@ -2880,7 +3082,7 @@ def generar_reporte_estadistico_integral(
             ventas=Sum('total'),
             propinas=Sum('propina'),
             redondeos=Sum('redondeo_ley_20956'),
-            tickets=Count('id'),
+            tickets=Count('id', filter=Q(venta_origen__isnull=True)),
         )
 
         .order_by('mes_trunc')
@@ -2949,7 +3151,7 @@ def generar_reporte_estadistico_integral(
             ventas=Sum('total'),
             propinas=Sum('propina'),
             redondeos=Sum('redondeo_ley_20956'),
-            tickets=Count('id'),
+            tickets=Count('id', filter=Q(venta_origen__isnull=True)),
         )
 
         .order_by('dia_trunc')
@@ -2986,7 +3188,7 @@ def generar_reporte_estadistico_integral(
             ventas=Sum('total'),
             propinas=Sum('propina'),
             redondeos=Sum('redondeo_ley_20956'),
-            tickets=Count('id'),
+            tickets=Count('id', filter=Q(venta_origen__isnull=True)),
         )
 
         .order_by('hora_trunc')
@@ -3145,7 +3347,7 @@ def generar_reporte_estadistico_integral(
 
 # ==============================================================================
 
-MAX_MINUTOS_ABANDONO_CONTINGENCIA = 180  # 3 horas de inactividad máxima para pedidos en cocina/barra
+MAX_MINUTOS_ABANDONO_CONTINGENCIA = 720  # 12 horas de inactividad máxima para evitar cierre prematuro de mesas/pedidos durante el día
 
 
 
@@ -3191,7 +3393,15 @@ def _regularizar_pedido_contingencia(pedido, ahora, usuario=None, motivo_cierre=
 
         pedido.estado = 'ENTREGADO'
 
-        pedido.save(update_fields=['estado', 'fecha_inicio_preparacion', 'fecha_listo', 'actualizado_en'])
+        estaciones_act = pedido.get_estaciones_activas()
+        campos_ped = ['estado', 'fecha_inicio_preparacion', 'fecha_listo', 'actualizado_en']
+        if 'COCINA' in estaciones_act and pedido.estado_cocina != 'ENTREGADO':
+            pedido.estado_cocina = 'ENTREGADO'
+            campos_ped.append('estado_cocina')
+        if 'BARRA' in estaciones_act and pedido.estado_barra != 'ENTREGADO':
+            pedido.estado_barra = 'ENTREGADO'
+            campos_ped.append('estado_barra')
+        pedido.save(update_fields=campos_ped)
 
 
 
@@ -3229,7 +3439,15 @@ def _regularizar_pedido_contingencia(pedido, ahora, usuario=None, motivo_cierre=
 
         pedido.observaciones = obs_actual
 
-        pedido.save(update_fields=['estado', 'observaciones', 'actualizado_en'])
+        estaciones_act = pedido.get_estaciones_activas()
+        campos_ped = ['estado', 'observaciones', 'actualizado_en']
+        if 'COCINA' in estaciones_act and pedido.estado_cocina != 'CANCELADO':
+            pedido.estado_cocina = 'CANCELADO'
+            campos_ped.append('estado_cocina')
+        if 'BARRA' in estaciones_act and pedido.estado_barra != 'CANCELADO':
+            pedido.estado_barra = 'CANCELADO'
+            campos_ped.append('estado_barra')
+        pedido.save(update_fields=campos_ped)
 
         pedido.tickets.exclude(estado='FINALIZADO').update(estado='FINALIZADO')
 
@@ -3268,20 +3486,11 @@ def cerrar_operaciones_de_jornada(jornada, usuario=None, motivo="cierre de jorna
     with transaction.atomic():
 
         # 1. Cajas abiertas de esta jornada
-
-        cajas_abiertas = Caja.objects.select_for_update().filter(jornada=jornada, estado='ABIERTA')
+        cajas_abiertas = list(Caja.objects.select_for_update().filter(jornada=jornada, estado='ABIERTA'))
+        efectivo_por_caja = _totales_efectivo_por_caja(cajas_abiertas)
 
         for caja in cajas_abiertas:
-
-            ventas_efectivo = Venta.objects.filter(
-
-                caja=caja,
-
-                estado='PAGADA',
-
-                metodo_pago='EFECTIVO',
-
-            ).aggregate(total=Sum('total'))['total'] or Decimal('0')
+            ventas_efectivo = efectivo_por_caja.get(caja.id, Decimal('0'))
 
             fondo_ant = Decimal(str(caja.monto_apertura or 0))
 
@@ -3375,27 +3584,19 @@ def proteger_contingencia_operativa(usuario=None, max_minutos_abandono=MAX_MINUT
 
     from django.core.cache import cache
 
-    if not forzar and cache.get('contingencia_lock_60s'):
-
+    ahora = timezone.now()
+    ahora_local = timezone.localtime(ahora)
+    hoy = ahora_local.date()
+    lock_key = f'contingencia_lock_60s_{hoy.isoformat()}'
+    if forzar:
+        cache.set(lock_key, True, timeout=60)
+    elif not cache.add(lock_key, True, timeout=60):
         return {'cached': True}
 
-    cache.set('contingencia_lock_60s', True, timeout=60)
-
-
-
     import datetime as dt_mod
-
-    from django.db.models import Q
+    from django.db.models import Max, Q
 
     from .models import Jornada, Caja, Venta, Pedido, Mesa
-
-
-
-    ahora = timezone.now()
-
-    ahora_local = timezone.localtime(ahora)
-
-    hoy = ahora_local.date()
 
     inicio_hoy_local = timezone.make_aware(
 
@@ -3432,28 +3633,15 @@ def proteger_contingencia_operativa(usuario=None, max_minutos_abandono=MAX_MINUT
         # 1. Proteger y cerrar todas las Cajas ABIERTAS de días anteriores
 
         cajas_previas = list(
-
             Caja.objects.select_for_update()
-
             .select_related('jornada')
-
             .filter(estado='ABIERTA')
-
             .filter(Q(jornada__fecha__lt=hoy) | Q(fecha_hora_apertura__lt=inicio_hoy_local))
-
         )
+        efectivo_por_caja = _totales_efectivo_por_caja(cajas_previas)
 
         for ch in cajas_previas:
-
-            ventas_ef = Venta.objects.filter(
-
-                caja=ch,
-
-                estado='PAGADA',
-
-                metodo_pago='EFECTIVO',
-
-            ).aggregate(total=Sum('total'))['total'] or Decimal('0')
+            ventas_ef = efectivo_por_caja.get(ch.id, Decimal('0'))
 
             fondo_ant = Decimal(str(ch.monto_apertura or 0))
 
@@ -3522,78 +3710,68 @@ def proteger_contingencia_operativa(usuario=None, max_minutos_abandono=MAX_MINUT
         # 3. Cerrar cuentas ABIERTAS huérfanas (estrictamente día anterior, jornada cerrada o inactividad >= 12h)
 
         ventas_huerfanas = list(
-
             Venta.objects.select_for_update()
-
             .select_related('caja__jornada')
-
+            .prefetch_related('pedidos')
             .filter(estado='ABIERTA')
-
             .filter(
-
                 Q(fecha_hora__lt=inicio_hoy_local)
-
                 | Q(caja__jornada__estado='CERRADA')
-
                 | Q(fecha_hora__lt=umbral_abandono)
-
             )
-
         )
-
         mesas_a_evaluar = set()
-
+        ventas_a_anular_ids = []
         for vh in ventas_huerfanas:
-
             if vh.fecha_hora >= inicio_hoy_local and vh.caja and vh.caja.jornada and vh.caja.jornada.estado == 'ABIERTA':
-
-                # Si fue creada hoy y la jornada sigue abierta, solo cerrar si excede umbral extremo (12h) sin actividad
-
-                tiene_actividad_reciente = vh.pedidos.filter(actualizado_en__gte=umbral_abandono).exists()
-
-                if tiene_actividad_reciente:
-
+                # Resguardar cuentas de hoy con abonos parciales ya cobrados o actividad reciente en cocina/barra
+                if (vh.monto_abonado_parcial or Decimal('0')) > 0:
                     continue
-
+                # Si fue creada hoy y la jornada sigue abierta, solo cerrar si excede umbral extremo (12h) sin actividad
+                tiene_actividad_reciente = any(
+                    p.actualizado_en and p.actualizado_en >= umbral_abandono
+                    for p in vh.pedidos.all()
+                )
+                if tiene_actividad_reciente:
+                    continue
             if vh.mesa_id:
-
                 mesas_a_evaluar.add(vh.mesa_id)
-
-            vh.estado = 'ANULADA'
-
-            vh.save(update_fields=['estado'])
-
-            resumen['ventas_cerradas'] += 1
-
-
+            ventas_a_anular_ids.append(vh.id)
+        if ventas_a_anular_ids:
+            Venta.objects.filter(id__in=ventas_a_anular_ids).update(estado='ANULADA')
+            resumen['ventas_cerradas'] = len(ventas_a_anular_ids)
 
         # 4. Regularizar Pedidos huérfanos (día anterior, venta anulada/cancelada, jornada cerrada o abandono >= 12h)
-
         pedidos_huerfanos = list(
-
             Pedido.objects.select_for_update()
-
             .select_related('venta', 'venta__caja__jornada')
-
+            .prefetch_related('venta__pedidos')
             .filter(estado__in=['PENDIENTE', 'EN_PREPARACION', 'LISTO'])
-
             .filter(
-
                 Q(creado_en__lt=inicio_hoy_local)
-
                 | Q(venta__estado__in=['ANULADA', 'CANCELADA'])
-
                 | Q(venta__caja__jornada__estado='CERRADA')
-
                 | Q(creado_en__lt=umbral_abandono)
-
                 | Q(actualizado_en__lt=umbral_abandono)
-
             )
-
         )
-
         for ph in pedidos_huerfanos:
+            if (
+                ph.venta
+                and ph.venta.estado == 'ABIERTA'
+                and ph.venta.fecha_hora >= inicio_hoy_local
+                and ph.venta.caja
+                and ph.venta.caja.jornada
+                and ph.venta.caja.jornada.estado == 'ABIERTA'
+                and (
+                    (ph.venta.monto_abonado_parcial or Decimal('0')) > 0
+                    or any(
+                        p.actualizado_en and p.actualizado_en >= umbral_abandono
+                        for p in ph.venta.pedidos.all()
+                    )
+                )
+            ):
+                continue
 
             if ph.venta and ph.venta.mesa_id:
 
@@ -3622,74 +3800,61 @@ def proteger_contingencia_operativa(usuario=None, max_minutos_abandono=MAX_MINUT
 
 
         # 5. Liberar Mesas OCUPADAS huérfanas (de días anteriores o de ventas recién cerradas)
-
         mesas_ocupadas = list(Mesa.objects.select_for_update().filter(estado='OCUPADA'))
+        if mesas_ocupadas:
+            mesa_ids_ocupadas = [m.id for m in mesas_ocupadas]
+            mesas_con_venta_vigente = set(
+                Venta.objects.filter(
+                    mesa_id__in=mesa_ids_ocupadas,
+                    estado='ABIERTA',
+                    fecha_hora__gte=inicio_hoy_local,
+                ).values_list('mesa_id', flat=True)
+            )
+            mesas_con_pedido_vigente = set(
+                Pedido.objects.filter(
+                    venta__mesa_id__in=mesa_ids_ocupadas,
+                    creado_en__gte=inicio_hoy_local,
+                    estado__in=['PENDIENTE', 'EN_PREPARACION', 'LISTO'],
+                ).values_list('venta__mesa_id', flat=True)
+            )
+            mesas_sin_fecha_ids = [
+                m.id for m in mesas_ocupadas
+                if m.id not in mesas_con_venta_vigente
+                and m.id not in mesas_con_pedido_vigente
+                and m.id not in mesas_a_evaluar
+                and m.fecha_ocupacion is None
+            ]
+            ultima_venta_por_mesa = {}
+            if mesas_sin_fecha_ids:
+                ultima_venta_por_mesa = {
+                    row['mesa_id']: row['ultima_fecha']
+                    for row in Venta.objects.filter(mesa_id__in=mesas_sin_fecha_ids)
+                    .values('mesa_id')
+                    .annotate(ultima_fecha=Max('fecha_hora'))
+                }
 
-        for mesa in mesas_ocupadas:
+            mesas_a_liberar_ids = []
+            for mesa in mesas_ocupadas:
+                if mesa.id in mesas_con_venta_vigente or mesa.id in mesas_con_pedido_vigente:
+                    continue
 
-            tiene_venta_abierta_vigente = Venta.objects.filter(
-
-                mesa=mesa,
-
-                estado='ABIERTA',
-
-                fecha_hora__gte=inicio_hoy_local,
-
-            ).exists()
-
-            if tiene_venta_abierta_vigente:
-
-                continue
-
-
-
-            tiene_pedido_vigente = Pedido.objects.filter(
-
-                venta__mesa=mesa,
-
-                creado_en__gte=inicio_hoy_local,
-
-                estado__in=['PENDIENTE', 'EN_PREPARACION', 'LISTO'],
-
-            ).exists()
-
-            if tiene_pedido_vigente:
-
-                continue
-
-
-
-            liberar = False
-
-            if mesa.id in mesas_a_evaluar:
-
-                liberar = True
-
-            elif mesa.fecha_ocupacion is not None:
-
-                if mesa.fecha_ocupacion < inicio_hoy_local or mesa.fecha_ocupacion < umbral_abandono:
-
+                liberar = False
+                if mesa.id in mesas_a_evaluar:
                     liberar = True
+                elif mesa.fecha_ocupacion is not None:
+                    if mesa.fecha_ocupacion < inicio_hoy_local or mesa.fecha_ocupacion < umbral_abandono:
+                        liberar = True
+                else:
+                    ultima_fecha = ultima_venta_por_mesa.get(mesa.id)
+                    if ultima_fecha and ultima_fecha < inicio_hoy_local:
+                        liberar = True
 
-            else:
+                if liberar:
+                    mesas_a_liberar_ids.append(mesa.id)
 
-                ultima_venta = Venta.objects.filter(mesa=mesa).order_by('-fecha_hora').first()
-
-                if ultima_venta and ultima_venta.fecha_hora < inicio_hoy_local:
-
-                    liberar = True
-
-
-
-            if liberar:
-
-                mesa.estado = 'HABILITADA'
-
-                mesa.fecha_ocupacion = None
-
-                mesa.save(update_fields=['estado', 'fecha_ocupacion'])
-
-                resumen['mesas_liberadas'] += 1
+            if mesas_a_liberar_ids:
+                Mesa.objects.filter(id__in=mesas_a_liberar_ids).update(estado='HABILITADA', fecha_ocupacion=None)
+                resumen['mesas_liberadas'] = len(mesas_a_liberar_ids)
 
 
 

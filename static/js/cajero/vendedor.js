@@ -5,13 +5,26 @@ const vendedorConfig = (() => {
 })();
 
 document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('.toast-container .toast').forEach(function(el) {
-        const toast = new bootstrap.Toast(el, { delay: 4000 });
-        toast.show();
-        setTimeout(function() {
-            try { toast.hide(); } catch(e){}
-        }, 4000);
-    });
+    if (typeof window !== 'undefined' && window.SafariUtils && typeof window.SafariUtils.initToasts === 'function') {
+        window.SafariUtils.initToasts({ delay: 4000 });
+    } else {
+        document.querySelectorAll('.toast-container .toast').forEach(function(el) {
+            const toast = new bootstrap.Toast(el, { delay: 4000 });
+            toast.show();
+            setTimeout(function() {
+                try { toast.hide(); } catch(e){}
+            }, 4000);
+        });
+    }
+    if (typeof window !== 'undefined' && window.SafariSyncBus) {
+        document.querySelectorAll('.toast-container .toast.bg-success').forEach(function(el) {
+            if ((el.textContent || '').toLowerCase().includes('anulada exitosamente')) {
+                window.SafariSyncBus.publish({ type: 'venta_anulada', tipo: 'venta_anulada' });
+                window.SafariSyncBus.publish({ type: 'pedido_estado', origen: 'anular_venta' });
+                window.SafariSyncBus.publish({ type: 'mesa_estado', origen: 'anular_venta' });
+            }
+        });
+    }
 });
 
 function abrirModalAnular(ventaId, total) {
@@ -58,12 +71,18 @@ let pedidosCajero = leerPedidosDesdeScript(document);
 let estadoFiltroActual = 'activos';
 
 function escapeHtml(text) {
+    if (typeof window !== 'undefined' && window.SafariUtils && typeof window.SafariUtils.escapeHtml === 'function') {
+        return window.SafariUtils.escapeHtml(text);
+    }
     const div = document.createElement('div');
     div.textContent = text || '';
     return div.innerHTML;
 }
 
 function formatearMoneda(valor) {
+    if (typeof window !== 'undefined' && window.SafariUtils && typeof window.SafariUtils.formatearMoneda === 'function') {
+        return window.SafariUtils.formatearMoneda(valor);
+    }
     return '$' + Number(valor || 0).toLocaleString('es-CL');
 }
 
@@ -259,14 +278,16 @@ function renderizarTickets() {
 }
 
 // Cambiar estado de un pedido directamente en la Base de Datos
-async function cambiarEstadoTicket(pedidoId, nuevoEstado) {
+async function cambiarEstadoTicket(pedidoId, nuevoEstado, btnEl = null) {
+    if (btnEl && btnEl.disabled) return;
+    if (btnEl) btnEl.disabled = true;
     try {
         const formData = new FormData();
         formData.append('pedido_id', pedidoId);
         formData.append('nuevo_estado', nuevoEstado);
         formData.append('csrfmiddlewaretoken', obtenerCsrfTokenVendedor());
 
-        const resp = await fetch((vendedorConfig.urlCambiarEstadoPedido || '/pedido/estado/'), {
+        const resp = await fetch((vendedorConfig.urlCambiarEstadoPedido || '/cocina/cambiar-estado/'), {
             method: 'POST',
             body: formData,
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
@@ -296,11 +317,18 @@ async function cambiarEstadoTicket(pedidoId, nuevoEstado) {
         }
     } catch (e) {
         console.error(e);
+        if (typeof swalToast !== 'undefined') {
+            swalToast.fire({ icon: 'error', title: 'Sin conexión al actualizar estado de la comanda.' });
+        }
+    } finally {
+        if (btnEl) btnEl.disabled = false;
     }
 }
 
 // Acciones rápidas de Salón desde Caja (Enviar clientes a mesa, Liberar mesa, Cobrar mesa)
-async function ocuparMesaCajero(mesaId, mesaNombre) {
+async function ocuparMesaCajero(mesaId, mesaNombre, btnEl = null) {
+    if (btnEl && btnEl.disabled) return;
+    if (btnEl) btnEl.disabled = true;
     try {
         const formData = new FormData();
         formData.append('accion', 'ocupar_mesa');
@@ -312,8 +340,15 @@ async function ocuparMesaCajero(mesaId, mesaNombre) {
             body: formData,
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
         });
-        const data = await resp.json();
-        if (data.ok) {
+        const ct = resp.headers?.get?.('content-type') || '';
+        const data = ct.includes('application/json') ? await resp.json() : {};
+        if (resp.status === 401 || data.sesion_expirada || !ct.includes('application/json')) {
+            if (typeof swalDangerBootstrap !== 'undefined') {
+                swalDangerBootstrap.fire({ title: 'Sesión expirada', text: data.error || 'Inicia sesión nuevamente.', icon: 'warning' }).then(() => window.location.reload());
+            }
+            return;
+        }
+        if (resp.ok && data.ok) {
             if (window.SafariSyncBus) window.SafariSyncBus.publish({ type: 'mesa_estado', mesa_id: mesaId });
             await autoActualizarVendedor(true);
             if (typeof swalToast !== 'undefined') {
@@ -324,10 +359,17 @@ async function ocuparMesaCajero(mesaId, mesaNombre) {
         }
     } catch (e) {
         console.error(e);
+        if (typeof swalDangerBootstrap !== 'undefined') {
+            swalDangerBootstrap.fire({ title: 'Error de conexión', text: 'No se pudo asignar la mesa. Verifica tu red.', icon: 'error' });
+        }
+    } finally {
+        if (btnEl) btnEl.disabled = false;
     }
 }
 
-async function liberarMesaCajero(mesaId, mesaNombre) {
+async function liberarMesaCajero(mesaId, mesaNombre, btnEl = null) {
+    if (btnEl && btnEl.disabled) return;
+    if (btnEl) btnEl.disabled = true;
     try {
         const formData = new FormData();
         formData.append('accion', 'liberar_mesa');
@@ -339,8 +381,15 @@ async function liberarMesaCajero(mesaId, mesaNombre) {
             body: formData,
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
         });
-        const data = await resp.json();
-        if (data.ok) {
+        const ct = resp.headers?.get?.('content-type') || '';
+        const data = ct.includes('application/json') ? await resp.json() : {};
+        if (resp.status === 401 || data.sesion_expirada || !ct.includes('application/json')) {
+            if (typeof swalDangerBootstrap !== 'undefined') {
+                swalDangerBootstrap.fire({ title: 'Sesión expirada', text: data.error || 'Inicia sesión nuevamente.', icon: 'warning' }).then(() => window.location.reload());
+            }
+            return;
+        }
+        if (resp.ok && data.ok) {
             if (window.SafariSyncBus) window.SafariSyncBus.publish({ type: 'mesa_estado', mesa_id: mesaId });
             await autoActualizarVendedor(true);
             if (typeof swalToast !== 'undefined') {
@@ -351,6 +400,11 @@ async function liberarMesaCajero(mesaId, mesaNombre) {
         }
     } catch (e) {
         console.error(e);
+        if (typeof swalDangerBootstrap !== 'undefined') {
+            swalDangerBootstrap.fire({ title: 'Error de conexión', text: 'No se pudo liberar la mesa. Verifica tu red.', icon: 'error' });
+        }
+    } finally {
+        if (btnEl) btnEl.disabled = false;
     }
 }
 
@@ -570,8 +624,17 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
             body: formData,
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
         });
-        const data = await resp.json();
-        if (data.ok) {
+        const ct = resp.headers?.get?.('content-type') || '';
+        const data = ct.includes('application/json') ? await resp.json() : {};
+        if (resp.status === 401 || data.sesion_expirada || !ct.includes('application/json')) {
+            swalDangerBootstrap.fire({
+                title: 'Sesión expirada o respuesta inválida',
+                text: data.error || 'Recarga e intenta verificar el estado de la mesa.',
+                icon: 'warning'
+            }).then(() => window.location.reload());
+            return;
+        }
+        if (resp.ok && data.ok) {
             if (window.SafariSyncBus) window.SafariSyncBus.publish({ type: 'mesa_estado', mesa_id: mesaId });
             await autoActualizarVendedor(true);
             swalWithBootstrapButtons.fire({
@@ -588,6 +651,11 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
         }
     } catch (e) {
         console.error(e);
+        swalDangerBootstrap.fire({
+            title: 'Error de conexión',
+            text: 'No fue posible confirmar el cobro con el servidor. Verifica el estado de la mesa antes de reintentar.',
+            icon: 'error'
+        });
     }
 }
 
@@ -651,13 +719,20 @@ function procesarAlertasListosCajero(listosDetalle) {
 
 function programarSyncVendedor(delayMs) {
     clearTimeout(vendedorSyncTimer);
-    const delay = typeof delayMs === 'number'
-        ? delayMs
-        : (document.visibilityState === 'visible' ? 1500 : 4000);
+    if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') {
+        return;
+    }
+    const delay = typeof delayMs === 'number' ? delayMs : 1500;
     vendedorSyncTimer = setTimeout(() => autoActualizarVendedor(false), delay);
 }
 
 async function autoActualizarVendedor(forzar = false) {
+    if (typeof PosPinLock !== 'undefined' && PosPinLock.estaBloqueado?.()) {
+        return;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') {
+        return;
+    }
     if (actualizandoVendedor) {
         syncPendienteVendedor = true;
         return;
@@ -723,7 +798,7 @@ async function autoActualizarVendedor(forzar = false) {
         pedidosCajero = leerPedidosDesdeScript(doc);
         renderizarTickets();
 
-        ['badgeCajaHeaderVendedor', 'estadoOperativoJornadaBox', 'accionesTicketVendedorBox', 'panelMesasSalonCajero', 'seccionVentasRecientesCajero'].forEach(id => {
+        ['badgeCajaHeaderVendedor', 'estadoOperativoJornadaBox', 'accionesTicketVendedorBox', 'panelMesasSalonCajero', 'sinTickets', 'seccionVentasRecientesCajero'].forEach(id => {
             const nuevoEl = doc.getElementById(id);
             const actualEl = document.getElementById(id);
             if (nuevoEl && actualEl && nuevoEl.innerHTML.trim() !== actualEl.innerHTML.trim()) {
@@ -776,9 +851,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const action = btn.getAttribute('data-mesa-action');
             const id = Number(btn.getAttribute('data-mesa-id'));
             const nombre = btn.getAttribute('data-mesa-nombre') || '';
-            if (action === 'ocupar') ocuparMesaCajero(id, nombre);
+            if (action === 'ocupar') ocuparMesaCajero(id, nombre, btn);
             else if (action === 'cobrar') cobrarMesaCajero(id, nombre, Number(btn.getAttribute('data-mesa-total') || 0));
-            else if (action === 'liberar') liberarMesaCajero(id, nombre);
+            else if (action === 'liberar') liberarMesaCajero(id, nombre, btn);
         });
     }
 
@@ -787,7 +862,7 @@ document.addEventListener('DOMContentLoaded', () => {
         contTickets.addEventListener('click', (e) => {
             const btn = e.target.closest('[data-ticket-accion-id]');
             if (btn) {
-                cambiarEstadoTicket(Number(btn.getAttribute('data-ticket-accion-id')), btn.getAttribute('data-ticket-nuevo-estado'));
+                cambiarEstadoTicket(Number(btn.getAttribute('data-ticket-accion-id')), btn.getAttribute('data-ticket-nuevo-estado'), btn);
             }
         });
     }
@@ -882,13 +957,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (document.visibilityState === 'visible') {
             autoActualizarVendedor(false);
         } else {
-            programarSyncVendedor(4000);
+            clearTimeout(vendedorSyncTimer);
         }
     });
 
     if (window.SafariSyncBus) {
         window.SafariSyncBus.subscribe((ev) => {
-            if (ev && (ev.type === 'pedido_estado' || ev.type === 'nueva_comanda')) {
+            if (ev && (ev.type === 'pedido_estado' || ev.type === 'nueva_comanda' || ev.type === 'mesa_estado' || ev.type === 'venta_anulada' || ev.type === 'consumo_interno')) {
                 ultimaVersionDeltaCajero = null;
                 autoActualizarVendedor(false);
             }
@@ -1103,7 +1178,11 @@ const PosPinLock = (() => {
         ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'].forEach(evt => {
             window.addEventListener(evt, resetTimer, { passive: true });
         });
-        resetTimer();
+        if (typeof vendedorConfig !== 'undefined' && vendedorConfig.posBloqueado) {
+            bloquear(false);
+        } else {
+            resetTimer();
+        }
     }
 
     let ultimoElementoEnfocadoAntesBloqueo = null;
@@ -1125,10 +1204,32 @@ const PosPinLock = (() => {
         }
     }
 
-    function bloquear() {
+    function notificarBloqueoServidor() {
+        const formData = new FormData();
+        formData.append('csrfmiddlewaretoken', obtenerCsrfTokenVendedor());
+        formData.append('accion', 'bloquear');
+        fetch(urlDesbloqueo, {
+            method: 'POST',
+            body: formData,
+            keepalive: true,
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+        })
+            .then((resp) => {
+                if (resp.status === 401) window.location.reload();
+                else if (!resp.ok) console.warn('No se pudo persistir bloqueo POS en servidor:', resp.status);
+            })
+            .catch((err) => {
+                console.warn('Error de red al persistir bloqueo POS:', err);
+            });
+    }
+
+    function bloquear(sincronizarServidor = true) {
         ultimoElementoEnfocadoAntesBloqueo = document.activeElement;
         bloqueado = true;
         limpiarPin();
+        if (sincronizarServidor) {
+            notificarBloqueoServidor();
+        }
         const passEl = document.getElementById('posLockPasswordInput');
         if (passEl) passEl.value = '';
         const overlay = document.getElementById('safariPosLockOverlay');
@@ -1293,7 +1394,12 @@ const PosPinLock = (() => {
                 body: formData,
                 headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
             });
-            const data = await resp.json();
+            const ct = resp.headers?.get?.('content-type') || '';
+            const data = ct.includes('application/json') ? await resp.json() : {};
+            if (resp.status === 401 || data.sesion_expirada || !ct.includes('application/json')) {
+                mostrarErrorCredencial(data.error || 'Tu sesión expiró. Recarga la página.');
+                return;
+            }
             if (resp.ok && data.ok) {
                 document.getElementById('panelConfigPinPos')?.classList.add('d-none');
                 document.getElementById('posConfigCurrentPassword').value = '';
@@ -1309,7 +1415,7 @@ const PosPinLock = (() => {
         }
     }
 
-    return { init, bloquear, desbloquear };
+    return { init, bloquear, desbloquear, estaBloqueado: () => bloqueado };
 })();
 
 if (document.readyState === 'loading') {

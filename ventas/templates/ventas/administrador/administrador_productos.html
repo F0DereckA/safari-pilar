@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
 
     <link rel="stylesheet" href="{% static 'css/administrador/productos.css' %}">
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 <body class="d-flex flex-column min-vh-100">
 
@@ -62,6 +63,37 @@
                     <button type="button" class="btn btn-danger rounded-pill px-4 fw-bold shadow-sm d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#modalCrearProducto">
                         <i class="bi bi-plus-circle-fill fs-5"></i> Nuevo Producto
                     </button>
+                </div>
+            </div>
+
+            <!-- Regla Global de Descuento para Trabajadores en POS -->
+            <div class="card card-safari rounded-4 bg-white border-0 shadow-sm mb-4">
+                <div class="card-body p-3">
+                    <form method="post" class="row g-3 align-items-end">
+                        {% csrf_token %}
+                        <input type="hidden" name="accion" value="configurar_beneficio_trabajador">
+                        <div class="col-12 col-lg-5">
+                            <h3 class="h6 fw-bold text-dark mb-1">
+                                <i class="bi bi-person-badge-fill text-primary me-1" aria-hidden="true"></i>Tarifa Global Trabajadores (POS)
+                            </h3>
+                            <p class="text-muted small mb-0">
+                                Porcentaje por defecto y tope diario por persona. También puedes fijar precio ($) o % específico por cada producto.
+                            </p>
+                        </div>
+                        <div class="col-6 col-md-4 col-lg-2">
+                            <label for="globalDescTrabPct" class="form-label fw-bold small text-muted mb-1">Descuento Global (%)</label>
+                            <input type="number" id="globalDescTrabPct" name="porcentaje_descuento" value="{{ config_beneficio_trabajador.porcentaje_descuento|stringformat:'.0f' }}" min="0" max="100" step="1" required class="form-control form-control-sm rounded-3">
+                        </div>
+                        <div class="col-6 col-md-4 col-lg-2">
+                            <label for="globalDescTrabTope" class="form-label fw-bold small text-muted mb-1">Tope Diario / Persona</label>
+                            <input type="number" id="globalDescTrabTope" name="tope_diario_pedidos" value="{{ config_beneficio_trabajador.tope_diario_pedidos|default:2 }}" min="1" max="50" step="1" required class="form-control form-control-sm rounded-3">
+                        </div>
+                        <div class="col-12 col-md-4 col-lg-3 d-grid">
+                            <button type="submit" class="btn btn-primary btn-sm rounded-pill fw-bold py-2">
+                                <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Guardar Tarifa Global
+                            </button>
+                        </div>
+                    </form>
                 </div>
             </div>
 
@@ -178,7 +210,7 @@
             <!-- Listado de Productos -->
             <div class="row g-3">
                 {% for p in productos %}
-                <div class="col-sm-6 col-lg-4 col-xl-3">
+                <div class="col-sm-6 col-lg-4 col-xl-3 producto-fila" data-categoria="{{ p.categoria.nombre }}" data-local="{% for pv in p.puntos_venta.all %}{{ pv.nombre }}|{% endfor %}">
                     <div class="prod-card p-3 h-100 d-flex flex-column justify-content-between">
                         <div>
                             <!-- Encabezado de la tarjeta con Semántica Oficial -->
@@ -246,6 +278,26 @@
                             {% else %}
                             <div class="fs-5 fw-bold text-danger mb-2">
                                 {{ p.precio_base|pesos_clp }}
+                            </div>
+                            {% endif %}
+
+                            {% if p.modo_descuento_trabajador == 'PRECIO_FIJO' and p.precio_trabajador_fijo is not None %}
+                            <div class="mb-2">
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.7rem;">
+                                    <i class="bi bi-person-badge me-1" aria-hidden="true"></i>Trabajador: {{ p.precio_trabajador_fijo|pesos_clp }}
+                                </span>
+                            </div>
+                            {% elif p.modo_descuento_trabajador == 'PORCENTAJE' %}
+                            <div class="mb-2">
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.7rem;">
+                                    <i class="bi bi-person-badge me-1" aria-hidden="true"></i>Trabajador: -{{ p.descuento_trabajador_pct|floatformat:0 }}%
+                                </span>
+                            </div>
+                            {% elif p.modo_descuento_trabajador == 'EXCLUIDO' %}
+                            <div class="mb-2">
+                                <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle" style="font-size: 0.7rem;">
+                                    <i class="bi bi-slash-circle me-1" aria-hidden="true"></i>Sin Desc. Trabajador
+                                </span>
                             </div>
                             {% endif %}
 
@@ -342,15 +394,23 @@
                                                 <option value="2X1" {% if p.tipo_oferta == '2X1' %}selected{% endif %}>✨ Lleva 2 y Paga 1 (2x1)</option>
                                                 <option value="PRECIO_FIJO" {% if p.tipo_oferta == 'PRECIO_FIJO' %}selected{% endif %}>🏷️ Precio Fijo Rebajado</option>
                                                 <option value="DESCUENTO_PCT" {% if p.tipo_oferta == 'DESCUENTO_PCT' %}selected{% endif %}>📉 Descuento Porcentual (%)</option>
+                                                <option value="SEGUNDA_PCT" {% if p.tipo_oferta == 'SEGUNDA_PCT' %}selected{% endif %}>💸 Segunda Unidad con % de Descuento (ej. 2da al 50%)</option>
+                                                <option value="LLEVA_2_POR" {% if p.tipo_oferta == 'LLEVA_2_POR' %}selected{% endif %}>📦 Pack Lleva 2 por Precio Fijo</option>
+                                                <option value="CANTIDAD_MINIMA" {% if p.tipo_oferta == 'CANTIDAD_MINIMA' %}selected{% endif %}>📊 Precio Rebajado por Volumen (desde X unidades)</option>
                                                 <option value="NINGUNA" {% if p.tipo_oferta == 'NINGUNA' %}selected{% endif %}>Sin Oferta Especial</option>
                                             </select>
                                         </div>
                                         <div class="mb-3">
                                             <label for="of_precio_{{ p.id }}" class="form-label small fw-bold text-dark">Precio Promocional / Segunda Unidad ($ CLP):</label>
-                                            <input type="number" id="of_precio_{{ p.id }}" name="precio_oferta" value="{{ p.precio_oferta|stringformat:'.0f'|default:'' }}" min="1" max="1000000" step="1" class="form-control rounded-3" placeholder="Ej: 1 para promo $1 peso, o 4990">
+                                            <input type="number" id="of_precio_{{ p.id }}" name="precio_oferta" value="{{ p.precio_oferta|stringformat:'.0f'|default:'' }}" min="0" max="1000000" step="1" class="form-control rounded-3" placeholder="Ej: 1 para promo $1 peso, o 4990">
                                             <div class="form-text small" style="font-size: 0.72rem;">
                                                 Acepta monedas de $1 o $5 pesos para eventos especiales (ej: "Lleva la segunda hamburguesa a $1").
                                             </div>
+                                        </div>
+
+                                        <div class="mb-3">
+                                            <label for="of_pct_{{ p.id }}" class="form-label small fw-bold text-dark">Porcentaje de Descuento (%):</label>
+                                            <input type="number" id="of_pct_{{ p.id }}" name="descuento_pct" value="{{ p.descuento_pct|stringformat:'.0f'|default:'0' }}" min="0" max="100" step="1" class="form-control rounded-3" placeholder="Ej: 20 para 20% de descuento">
                                         </div>
 
                                         <div class="mb-3">
@@ -420,6 +480,29 @@
                                                 </label>
                                             </div>
                                             {% endfor %}
+                                        </div>
+                                    </div>
+                                    <div class="mb-3 p-2 rounded-3 bg-light border">
+                                        <div class="fw-bold small text-dark mb-2">
+                                            <i class="bi bi-person-badge-fill text-primary me-1" aria-hidden="true"></i>Tarifa para Trabajadores (POS)
+                                        </div>
+                                        <div class="row g-2">
+                                            <div class="col-12 col-sm-5">
+                                                <label for="editTrabModo_{{ p.id }}" class="form-label fw-bold small text-muted mb-1">Regla</label>
+                                                <select id="editTrabModo_{{ p.id }}" name="modo_descuento_trabajador" class="form-select form-select-sm rounded-3">
+                                                    {% for cod, lbl in modos_descuento_trabajador %}
+                                                    <option value="{{ cod }}" {% if p.modo_descuento_trabajador == cod %}selected{% endif %}>{{ lbl }}</option>
+                                                    {% endfor %}
+                                                </select>
+                                            </div>
+                                            <div class="col-6 col-sm-3">
+                                                <label for="editTrabPct_{{ p.id }}" class="form-label fw-bold small text-muted mb-1">% Específico</label>
+                                                <input type="number" id="editTrabPct_{{ p.id }}" name="descuento_trabajador_pct" value="{{ p.descuento_trabajador_pct|stringformat:'.0f' }}" min="0" max="100" step="1" class="form-control form-control-sm rounded-3">
+                                            </div>
+                                            <div class="col-6 col-sm-4">
+                                                <label for="editTrabFijo_{{ p.id }}" class="form-label fw-bold small text-muted mb-1">Precio Fijo ($)</label>
+                                                <input type="number" id="editTrabFijo_{{ p.id }}" name="precio_trabajador_fijo" value="{% if p.precio_trabajador_fijo is not None %}{{ p.precio_trabajador_fijo }}{% endif %}" min="0" max="1000000" step="50" placeholder="Ej: 1000" class="form-control form-control-sm rounded-3">
+                                            </div>
                                         </div>
                                     </div>
                                     <div class="form-check form-switch">
@@ -533,6 +616,29 @@
                                     </label>
                                 </div>
                                 {% endfor %}
+                            </div>
+                        </div>
+                        <div class="mb-3 p-2 rounded-3 bg-light border">
+                            <div class="fw-bold small text-dark mb-2">
+                                <i class="bi bi-person-badge-fill text-primary me-1" aria-hidden="true"></i>Tarifa para Trabajadores (POS)
+                            </div>
+                            <div class="row g-2">
+                                <div class="col-12 col-sm-5">
+                                    <label for="crearTrabModo" class="form-label fw-bold small text-muted mb-1">Regla</label>
+                                    <select id="crearTrabModo" name="modo_descuento_trabajador" class="form-select form-select-sm rounded-3">
+                                        {% for cod, lbl in modos_descuento_trabajador %}
+                                        <option value="{{ cod }}" {% if cod == 'GLOBAL' %}selected{% endif %}>{{ lbl }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-6 col-sm-3">
+                                    <label for="crearTrabPct" class="form-label fw-bold small text-muted mb-1">% Específico</label>
+                                    <input type="number" id="crearTrabPct" name="descuento_trabajador_pct" value="{{ config_beneficio_trabajador.porcentaje_descuento|stringformat:'.0f' }}" min="0" max="100" step="1" class="form-control form-control-sm rounded-3">
+                                </div>
+                                <div class="col-6 col-sm-4">
+                                    <label for="crearTrabFijo" class="form-label fw-bold small text-muted mb-1">Precio Fijo ($)</label>
+                                    <input type="number" id="crearTrabFijo" name="precio_trabajador_fijo" min="0" max="1000000" step="50" placeholder="Ej: 1000" class="form-control form-control-sm rounded-3">
+                                </div>
                             </div>
                         </div>
                         <div class="form-check form-switch">

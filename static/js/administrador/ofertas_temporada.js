@@ -74,13 +74,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function actualizarCamposCampana() {
         if (!tipoCampanaSelect) return;
-        const tipo = tipoCampanaSelect.value;
-        if (tipo === 'MEDIO_PAGO') {
-            if (grupoMedioPago) grupoMedioPago.classList.remove('d-none');
-            if (grupoBanco) grupoBanco.classList.remove('d-none');
-        } else {
-            if (grupoMedioPago) grupoMedioPago.classList.remove('d-none');
-            if (grupoBanco) grupoBanco.classList.remove('d-none');
+        const esMedioPago = tipoCampanaSelect.value === 'MEDIO_PAGO';
+        if (grupoMedioPago) grupoMedioPago.classList.toggle('d-none', !esMedioPago);
+        if (grupoBanco) grupoBanco.classList.toggle('d-none', !esMedioPago);
+        const selMedio = document.getElementById('campanaMedioPago');
+        if (selMedio && !esMedioPago) {
+            selMedio.value = 'TODOS';
         }
     }
 
@@ -139,6 +138,44 @@ document.addEventListener('DOMContentLoaded', function () {
     // 4. Modal Editar Promoción de Producto
     // -------------------------------------------------------------
     const modalEditarPromoProd = document.getElementById('modalEditarPromoProducto');
+    const editTipoSelect = document.getElementById('edit_promo_tipo');
+
+    function actualizarCamposEditPromo() {
+        if (!editTipoSelect) return;
+        const t = editTipoSelect.value;
+        const gPrecio = document.getElementById('edit_grupo_precio');
+        const gPct = document.getElementById('edit_grupo_pct');
+        const gMin = document.getElementById('edit_grupo_min_cant');
+        const lPct = document.getElementById('edit_label_pct');
+        if (t === 'SEGUNDA_1' || t === 'PRECIO_FIJO' || t === 'LLEVA_2_POR') {
+            if (gPrecio) gPrecio.classList.remove('d-none');
+            if (gPct) gPct.classList.add('d-none');
+            if (gMin) gMin.classList.add('d-none');
+        } else if (t === 'CANTIDAD_MINIMA') {
+            if (gPrecio) gPrecio.classList.remove('d-none');
+            if (gPct) gPct.classList.add('d-none');
+            if (gMin) gMin.classList.remove('d-none');
+        } else if (t === 'DESCUENTO_PCT') {
+            if (gPrecio) gPrecio.classList.add('d-none');
+            if (gPct) gPct.classList.remove('d-none');
+            if (gMin) gMin.classList.add('d-none');
+            if (lPct) lPct.innerText = 'Porcentaje de Descuento (%):';
+        } else if (t === 'SEGUNDA_PCT') {
+            if (gPrecio) gPrecio.classList.add('d-none');
+            if (gPct) gPct.classList.remove('d-none');
+            if (gMin) gMin.classList.add('d-none');
+            if (lPct) lPct.innerText = 'Porcentaje de Descuento en la 2da Unidad (%):';
+        } else {
+            if (gPrecio) gPrecio.classList.add('d-none');
+            if (gPct) gPct.classList.add('d-none');
+            if (gMin) gMin.classList.add('d-none');
+        }
+    }
+
+    if (editTipoSelect) {
+        editTipoSelect.addEventListener('change', actualizarCamposEditPromo);
+    }
+
     if (modalEditarPromoProd) {
         modalEditarPromoProd.addEventListener('show.bs.modal', function (event) {
             const button = event.relatedTarget;
@@ -155,7 +192,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
             document.getElementById('edit_promo_producto_id').value = prodId;
             document.getElementById('edit_promo_nombre_display').innerText = prodNombre;
-            document.getElementById('edit_promo_tipo').value = tipo;
+            if (editTipoSelect) editTipoSelect.value = tipo;
             document.getElementById('edit_promo_precio').value = precio;
             document.getElementById('edit_promo_pct').value = pct;
             document.getElementById('edit_promo_limite').value = limite;
@@ -163,38 +200,6 @@ document.addEventListener('DOMContentLoaded', function () {
             const inputMinCant = document.getElementById('edit_promo_min_cant');
             if (inputMinCant) inputMinCant.value = minCant;
 
-            const editTipoSelect = document.getElementById('edit_promo_tipo');
-            function actualizarCamposEditPromo() {
-                const t = editTipoSelect.value;
-                const gPrecio = document.getElementById('edit_grupo_precio');
-                const gPct = document.getElementById('edit_grupo_pct');
-                const gMin = document.getElementById('edit_grupo_min_cant');
-                const lPct = document.getElementById('edit_label_pct');
-                if (t === 'SEGUNDA_1' || t === 'PRECIO_FIJO' || t === 'LLEVA_2_POR') {
-                    if (gPrecio) gPrecio.classList.remove('d-none');
-                    if (gPct) gPct.classList.add('d-none');
-                    if (gMin) gMin.classList.add('d-none');
-                } else if (t === 'CANTIDAD_MINIMA') {
-                    if (gPrecio) gPrecio.classList.remove('d-none');
-                    if (gPct) gPct.classList.add('d-none');
-                    if (gMin) gMin.classList.remove('d-none');
-                } else if (t === 'DESCUENTO_PCT') {
-                    if (gPrecio) gPrecio.classList.add('d-none');
-                    if (gPct) gPct.classList.remove('d-none');
-                    if (gMin) gMin.classList.add('d-none');
-                    if (lPct) lPct.innerText = 'Porcentaje de Descuento (%):';
-                } else if (t === 'SEGUNDA_PCT') {
-                    if (gPrecio) gPrecio.classList.add('d-none');
-                    if (gPct) gPct.classList.remove('d-none');
-                    if (gMin) gMin.classList.add('d-none');
-                    if (lPct) lPct.innerText = 'Porcentaje de Descuento en la 2da Unidad (%):';
-                } else {
-                    if (gPrecio) gPrecio.classList.add('d-none');
-                    if (gPct) gPct.classList.add('d-none');
-                    if (gMin) gMin.classList.add('d-none');
-                }
-            }
-            editTipoSelect.addEventListener('change', actualizarCamposEditPromo);
             actualizarCamposEditPromo();
         });
     }

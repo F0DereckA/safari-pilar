@@ -484,14 +484,14 @@ class OperacionJornadaCajaYAnulacionesTests(SafariDemoTestCase):
         self.assertEqual(venta_z.estado, 'ANULADA')
         self.assertEqual(mesa.estado, 'HABILITADA')
 
-        # Rezagado en venta PAGADA se regulariza a ENTREGADO vía servicio
-        hace_4_h = timezone.now() - dt_mod.timedelta(hours=4)
+        # Rezagado (> 12h) en venta PAGADA se regulariza a ENTREGADO vía servicio
+        hace_13_h = timezone.now() - dt_mod.timedelta(hours=13)
         v_rez = Venta.objects.create(
             caja=caja_hoy, cajero=self.cajero_user, punto_venta=local,
             modalidad='MESA', mesa=mesa, total=Decimal('5000'), estado='PAGADA',
         )
         p_rez = Pedido.objects.create(venta=v_rez, estado='PENDIENTE')
-        Pedido.objects.filter(id=p_rez.id).update(creado_en=hace_4_h, actualizado_en=hace_4_h)
+        Pedido.objects.filter(id=p_rez.id).update(creado_en=hace_13_h, actualizado_en=hace_13_h)
         res = proteger_contingencia_operativa(usuario=self.admin_user, forzar=True)
         self.assertGreaterEqual(res['pedidos_regularizados'], 1)
         p_rez.refresh_from_db()

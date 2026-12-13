@@ -20,6 +20,7 @@
 
     <!-- Estilo directo para asegurar renderizado inmediato del aura y cápsula -->
     <link rel="stylesheet" href="{% static 'css/administrador/panel_principal.css' %}">
+    <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 <body class="d-flex flex-column min-vh-100">
 
@@ -206,9 +207,17 @@
                 </h2>
                 <span class="text-muted small">Supervisión en vivo de los {{ locales|length }} locales gastronómicos, dotación asignada y comandas</span>
             </div>
-            <button type="button" class="btn btn-danger btn-sm px-3 rounded-pill fw-bold shadow-sm d-flex align-items-center gap-1" data-bs-toggle="modal" data-bs-target="#modalCrearLocal">
-                <i class="bi bi-plus-circle-fill"></i> Agregar Local
-            </button>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <form method="POST" action="{% url 'administrador_backup' %}" class="d-inline m-0" data-confirm-submit="¿Generar ahora una copia de seguridad física (GZIP + SHA-256) de la base de datos SQLite?">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-secondary btn-sm px-3 rounded-pill fw-bold shadow-sm d-flex align-items-center gap-1" title="Generar respaldo manual SQLite">
+                        <i class="bi bi-database-fill-check" aria-hidden="true"></i> Respaldo SQLite
+                    </button>
+                </form>
+                <button type="button" class="btn btn-danger btn-sm px-3 rounded-pill fw-bold shadow-sm d-flex align-items-center gap-1" data-bs-toggle="modal" data-bs-target="#modalCrearLocal">
+                    <i class="bi bi-plus-circle-fill" aria-hidden="true"></i> Agregar Local
+                </button>
+            </div>
         </div>
 
         <div class="row g-4 mb-5">
