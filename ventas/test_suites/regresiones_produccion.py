@@ -523,6 +523,21 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
         carta.save(update_fields=['activo'])
         self.assertFalse(self.pv.get_productos_disponibles().filter(pk=self.producto.pk).exists())
 
+    def test_operaciones_sin_perfil_no_modifican_trabajadores(self):
+        self.client.force_login(self.admin_user)
+        url = reverse('administrador_trabajadores')
+        perfil = self.cajero_user.perfil
+        for accion in ('modificar', 'trasladar', 'activar', 'desactivar', 'eliminar'):
+            with self.subTest(accion=accion):
+                self.assertRedirects(self.client.post(url, {'accion': accion, 'perfil_id': ''}), url)
+                respuesta = self.client.post(url, {'accion': accion, 'perfil_id': 'x'},
+                                             HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+                self.assertEqual(respuesta.status_code, 400)
+                self.assertEqual(respuesta.json()['status'], 'error')
+        perfil.refresh_from_db()
+        self.assertTrue(perfil.activo)
+        self.assertEqual(perfil.punto_venta_actual_id, self.pv.pk)
+
     def test_registro_invalido_ajax_conserva_formulario(self):
         self.client.force_login(self.admin_user)
         total = User.objects.count()

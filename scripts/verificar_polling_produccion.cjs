@@ -343,6 +343,13 @@ async function verifyInternalConsumptionUI() {
     assert.equal(notices.at(-1).icon, 'error');
     assert.equal(context.cantidades[1], 1, 'Una desconexion conserva el pedido');
     assert.equal(fields.btnConfirmarConsumoInterno.disabled, false);
+    mode = 'success';
+    for (const tipo of ['COLACION', 'CORTESIA']) {
+        fields.consumoTipo.value = tipo;
+        context.cantidades[1] = 1;
+        await context.confirmarConsumoInterno();
+        assert.match(notices.at(-1).html, /Sin descuento por planilla/);
+    }
     console.log('OK consumo interno: colaborador, registro, aviso real, limpieza y recuperacion ante errores');
 }
 

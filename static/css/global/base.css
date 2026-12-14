@@ -805,6 +805,7 @@ summary:focus-visible,
     backdrop-filter: blur(8px);
 }
 
+body.modal-open .safari-cookie-banner,
 .safari-cookie-banner[hidden] {
     display: none !important;
 }

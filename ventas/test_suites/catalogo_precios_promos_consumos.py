@@ -115,6 +115,10 @@ class CatalogoPosicionamientoYPromocionesTests(SafariDemoTestCase):
         self.assertContains(r_vacio, "El nombre del producto es obligatorio")
 
         # 3. Modificar, toggle_estado y soft-delete con ventas vs hard-delete sin ventas
+        prod_new.en_oferta = True
+        prod_new.tipo_oferta = 'PRECIO_FIJO'
+        prod_new.precio_oferta = Decimal('9000')
+        prod_new.save()
         self.client.post(
             reverse('administrador_productos'),
             {
@@ -132,6 +136,9 @@ class CatalogoPosicionamientoYPromocionesTests(SafariDemoTestCase):
         prod_new.refresh_from_db()
         self.assertEqual(prod_new.nombre, 'Chorrillana Renovada')
         self.assertEqual(prod_new.precio_base, Decimal('13500'))
+        self.assertTrue(prod_new.en_oferta)
+        self.assertEqual(prod_new.tipo_oferta, 'PRECIO_FIJO')
+        self.assertEqual(prod_new.precio_oferta, Decimal('9000'))
 
         r_tog = self.client.post(reverse('administrador_productos'), {'accion': 'toggle_estado', 'producto_id': prod_new.id}, follow=True)
         self.assertContains(r_tog, "desactivado del catálogo")
@@ -373,13 +380,23 @@ class CatalogoPosicionamientoYPromocionesTests(SafariDemoTestCase):
         self.client.post(reverse('administrador_ofertas_temporada'), {'accion': 'toggle_promo_producto', 'producto_id': self.prod_base.id})
         self.prod_base.refresh_from_db()
         self.assertFalse(self.prod_base.en_oferta)
+        url_promos = reverse('administrador_ofertas_temporada')
+        pausadas = self.client.get(url_promos)
+        self.assertIn(self.prod_base, pausadas.context['productos_en_oferta'])
+        self.assertContains(pausadas, 'Reanudar')
+        self.assertEqual(pausadas.context['productos_oferta_count'], Producto.objects.filter(en_oferta=True).count())
+        self.client.post(url_promos, {'accion': 'toggle_promo_producto', 'producto_id': self.prod_base.id})
+        self.prod_base.refresh_from_db()
+        self.assertTrue(self.prod_base.en_oferta)
+        self.client.post(url_promos, {'accion': 'toggle_promo_producto', 'producto_id': self.prod_base.id})
         self.client.post(reverse('administrador_ofertas_temporada'), {'accion': 'eliminar_promo_producto', 'producto_id': self.prod_base.id})
+        self.assertNotIn(self.prod_base, self.client.get(url_promos).context['productos_en_oferta'])
         self.prod_base.refresh_from_db()
         self.assertEqual(self.prod_base.tipo_oferta, 'NINGUNA')
         self.assertIsNone(self.prod_base.precio_oferta)
 
         # 4. Campañas OfertaTemporada: crear, editar, eliminar y descuento automático en POS por medio_pago
-        hoy = timezone.now().date()
+        hoy = timezone.localdate()
         self.client.post(
             reverse('administrador_ofertas_temporada'),
             {

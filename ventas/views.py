@@ -4196,6 +4196,18 @@ def administrador_trabajadores(request):
 
 
 
+        if accion in ('modificar', 'trasladar', 'desactivar', 'activar', 'eliminar'):
+            perfil_id = request.POST.get('perfil_id', '')
+            if not (perfil_id.isascii() and perfil_id.isdigit() and len(perfil_id) <= 19
+                    and 0 < int(perfil_id) < 2**63):
+                mensaje = 'Vuelve a seleccionar al trabajador antes de continuar.'
+                if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                    return JsonResponse({'status': 'error', 'mensaje': mensaje}, status=400)
+                messages.error(request, mensaje)
+                return redirect('administrador_trabajadores')
+
+            perfil = get_object_or_404(PerfilEmpleado, id=perfil_id)
+
         if accion == 'crear':
             ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
 
@@ -4312,10 +4324,6 @@ def administrador_trabajadores(request):
 
 
         elif accion == 'modificar':
-
-            perfil_id = request.POST.get('perfil_id')
-
-            perfil = get_object_or_404(PerfilEmpleado, id=perfil_id)
 
             user = perfil.usuario
 
@@ -4454,10 +4462,6 @@ def administrador_trabajadores(request):
 
         elif accion == 'trasladar':
 
-            perfil_id = request.POST.get('perfil_id')
-
-            perfil = get_object_or_404(PerfilEmpleado, id=perfil_id)
-
             user = perfil.usuario
 
             nuevo_local_id = request.POST.get('nuevo_local_id')
@@ -4503,10 +4507,6 @@ def administrador_trabajadores(request):
 
 
         elif accion == 'desactivar':
-
-            perfil_id = request.POST.get('perfil_id')
-
-            perfil = get_object_or_404(PerfilEmpleado, id=perfil_id)
 
             if perfil.usuario == request.user:
 
@@ -4586,10 +4586,6 @@ def administrador_trabajadores(request):
 
         elif accion == 'activar':
 
-            perfil_id = request.POST.get('perfil_id')
-
-            perfil = get_object_or_404(PerfilEmpleado, id=perfil_id)
-
             perfil.activo = True
 
             perfil.save()
@@ -4641,10 +4637,6 @@ def administrador_trabajadores(request):
 
 
         elif accion == 'eliminar':
-
-            perfil_id = request.POST.get('perfil_id')
-
-            perfil = get_object_or_404(PerfilEmpleado, id=perfil_id)
 
             if Caja.objects.filter(cajero=perfil.usuario, estado='ABIERTA').exists():
 
@@ -5409,15 +5401,17 @@ def administrador_productos(request):
 
             prod.activo = activo
 
-            prod.en_oferta = en_oferta
-
-            prod.tipo_oferta = tipo_oferta
-
-            prod.precio_oferta = precio_oferta
-
-            prod.descuento_pct = descuento_pct
-
-            prod.descripcion_oferta = descripcion_oferta
+            # El formulario de datos generales no incluye los controles de oferta.
+            if 'en_oferta' in request.POST:
+                prod.en_oferta = en_oferta
+            if 'tipo_oferta' in request.POST:
+                prod.tipo_oferta = tipo_oferta
+            if 'precio_oferta' in request.POST:
+                prod.precio_oferta = precio_oferta
+            if 'descuento_pct' in request.POST:
+                prod.descuento_pct = descuento_pct
+            if 'descripcion_oferta' in request.POST:
+                prod.descripcion_oferta = descripcion_oferta
 
             prod.modo_descuento_trabajador = modo_trab
 
@@ -5466,7 +5460,7 @@ def administrador_productos(request):
 
             precio_oferta_raw = request.POST.get('precio_oferta', '').strip()
 
-            precio_oferta = None
+            precio_oferta = None if en_oferta else prod.precio_oferta
 
             if en_oferta and precio_oferta_raw:
 
@@ -9493,7 +9487,9 @@ def administrador_ofertas_temporada(request):
             return redirect('administrador_ofertas_temporada')
 
     ofertas = OfertaTemporada.objects.all().order_by('-fecha_inicio')
-    productos_en_oferta = Producto.objects.filter(en_oferta=True).order_by('nombre')
+    productos_en_oferta = Producto.objects.filter(
+        Q(en_oferta=True) | ~Q(tipo_oferta='NINGUNA')
+    ).order_by('nombre')
     todos_productos = Producto.objects.filter(activo=True).order_by('nombre')
     categorias = Categoria.objects.filter(activo=True)
 
@@ -9502,7 +9498,7 @@ def administrador_ofertas_temporada(request):
         'ofertas': ofertas,
         'activas_count': ofertas.filter(activa=True).count(),
         'productos_en_oferta': productos_en_oferta,
-        'productos_oferta_count': productos_en_oferta.count(),
+        'productos_oferta_count': productos_en_oferta.filter(en_oferta=True).count(),
         'todos_productos': todos_productos,
         'categorias': categorias,
         'tipos_campana_choices': OfertaTemporada.TIPOS_CAMPANA,

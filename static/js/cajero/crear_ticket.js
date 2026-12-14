@@ -1034,7 +1034,7 @@ function abrirModalConsumoInterno() {
 
             title: "Pedido vacío",
 
-            text: "Agrega al menos un producto antes de registrar consumo interno o fiado.",
+            text: "Agrega al menos un producto antes de registrar un consumo interno.",
 
             icon: "warning",
 
@@ -1205,7 +1205,10 @@ async function confirmarConsumoInterno() {
 
                 title: "¡Consumo Registrado!",
 
-                html: `<b>${escapeHtml(data.codigo_consumo)}</b> registrado exitosamente para <b>${escapeHtml(data.empleado)}</b>.<br><br>Total: <b>${formatearMoneda(data.total)}</b> cargado para deducción en nómina.<br><small class="text-muted">Separación contable estricta: No se suma a la recaudación de caja diaria.</small>`,
+                html: `<b>${escapeHtml(data.codigo_consumo)}</b> registrado para <b>${escapeHtml(data.empleado)}</b>.<br>
+                    ${escapeHtml(data.tipo_consumo || tipoConsumo)} &middot; <b>${formatearMoneda(data.total)}</b><br>
+                    ${tipoConsumo === 'FIADO' ? 'Pendiente de descuento por planilla.' : 'Sin descuento por planilla.'}<br>
+                    <small class="text-muted">No se suma a la recaudación de caja.</small>`,
 
                 icon: "success",
 
