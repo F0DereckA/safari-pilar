@@ -17,9 +17,10 @@
     
     <!-- Estilos Externos Modulares -->
     <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261214-t3">
-    <link rel="stylesheet" href="{% static 'css/mesero/mesero.css' %}?v=20261215-h1">
+    <link rel="stylesheet" href="{% static 'css/mesero/mesero.css' %}?v=20261215-m2">
 </head>
 <body class="d-flex flex-column min-vh-100 safari-mesero-movil" data-safari-local-id="{{ local_actual.id|default:'' }}" data-mobile-tab="mesas">
+    <a href="#mainContent" class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-dark btn-sm z-3">Saltar al contenido principal</a>
 
     <div class="mesero-app-shell d-flex flex-column min-vh-100" id="meseroAppShell">
     <!-- Cenefa tribal superior -->
@@ -175,7 +176,7 @@
     </nav>
 
     <!-- Contenido Principal: Módulo de Meseros -->
-    <main class="container-fluid px-lg-5 my-4 flex-grow-1">
+    <main id="mainContent" class="container-fluid px-lg-5 my-4 flex-grow-1">
 
         <!-- Mensajes del Sistema (Sin banners gigantes en pantalla móvil: se gestionan mediante Toast flotante discreto) -->
         {% if messages %}
@@ -362,14 +363,14 @@
                         </div>
 
                         <!-- Selector Rápido de Comensales -->
-                        <div class="d-flex align-items-center flex-wrap gap-2">
+                        <div class="d-flex align-items-center flex-wrap gap-2" role="group" aria-label="Cantidad de comensales">
                             <small class="fw-bold text-muted">Comensales:</small>
-                            <button type="button" class="btn-comensal active" data-comensales="1" aria-label="1 comensal">1</button>
-                            <button type="button" class="btn-comensal" data-comensales="2" aria-label="2 comensales">2</button>
-                            <button type="button" class="btn-comensal" data-comensales="3" aria-label="3 comensales">3</button>
-                            <button type="button" class="btn-comensal" data-comensales="4" aria-label="4 comensales">4</button>
-                            <button type="button" class="btn-comensal" data-comensales="5" aria-label="5 comensales">5</button>
-                            <button type="button" class="btn-comensal" data-comensales="6" aria-label="6 o más comensales">6+</button>
+                            <button type="button" class="btn-comensal active" data-comensales="1" aria-label="1 comensal" aria-pressed="true">1</button>
+                            <button type="button" class="btn-comensal" data-comensales="2" aria-label="2 comensales" aria-pressed="false">2</button>
+                            <button type="button" class="btn-comensal" data-comensales="3" aria-label="3 comensales" aria-pressed="false">3</button>
+                            <button type="button" class="btn-comensal" data-comensales="4" aria-label="4 comensales" aria-pressed="false">4</button>
+                            <button type="button" class="btn-comensal" data-comensales="5" aria-label="5 comensales" aria-pressed="false">5</button>
+                            <button type="button" class="btn-comensal" data-comensales="6" aria-label="6 o más comensales" aria-pressed="false">6+</button>
                         </div>
                     </div>
 
@@ -395,15 +396,15 @@
                                 </div>
                             </div>
 
-                            <div class="d-flex gap-2 align-items-center flex-wrap">
+                            <div class="d-flex gap-2 align-items-center flex-wrap mesero-cuenta-actions">
+                                <button type="button" class="btn btn-sm btn-success rounded-pill fw-bold px-3 shadow-sm" data-mesero-action="cerrar-cuenta">
+                                    <i class="bi bi-cash-coin me-1" aria-hidden="true"></i> Cobrar y Cerrar Mesa
+                                </button>
                                 <button type="button" class="btn btn-sm btn-outline-primary rounded-pill fw-bold px-3 btn-fondo-blanco shadow-sm" data-mesero-action="reasignar-mesa" title="Reasignar atención activa a otra mesa disponible">
                                     <i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i> Reasignar Mesa
                                 </button>
                                 <button type="button" class="btn btn-sm btn-outline-dark rounded-pill fw-bold px-3 btn-fondo-blanco" data-mesero-action="detalle-cuenta">
                                     <i class="bi bi-list-check me-1 text-primary" aria-hidden="true"></i> Ver Consumos
-                                </button>
-                                <button type="button" class="btn btn-sm btn-success rounded-pill fw-bold px-3 shadow-sm" data-mesero-action="cerrar-cuenta">
-                                    <i class="bi bi-cash-coin me-1" aria-hidden="true"></i> Cobrar y Cerrar Mesa
                                 </button>
                             </div>
                         </div>
@@ -453,6 +454,7 @@
 
                     <!-- Buscador Rápido de Producto -->
                     <div class="mb-3">
+                        <label for="buscadorPlatos" class="visually-hidden">Buscar plato, hamburguesa, bebida o café</label>
                         <div class="input-group">
                             <span class="input-group-text bg-white border-end-0 text-muted"><i class="bi bi-search" aria-hidden="true"></i></span>
                             <input type="text" id="buscadorPlatos" class="form-control border-start-0" maxlength="80" placeholder="Buscar plato, hamburguesa, bebida, café..." aria-label="Buscar plato, hamburguesa, bebida o café">
@@ -631,7 +633,7 @@
             <span class="total-comanda-label" id="mobileComandaMesa">Mesa 1 • 0 ítems</span>
             <span class="total-comanda-monto" id="mobileComandaTotal">$0</span>
         </div>
-        <button type="button" class="btn-ver-comanda-flotante" data-mesero-action="scroll-comanda">
+        <button type="button" class="btn-ver-comanda-flotante" data-mesero-action="scroll-comanda" aria-label="Ver comanda de la mesa">
             <i class="bi bi-receipt-cutoff" aria-hidden="true"></i> Ver Comanda
         </button>
     </div>
@@ -690,11 +692,11 @@
                     </div>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
-                <div class="modal-body p-4" style="background-color: #f3f4f6;">
+                <div class="modal-body p-3 p-md-4" style="background-color: #f3f4f6;">
                     
-                    <div class="alert alert-success border-2 border-success rounded-3 mb-4">
-                        <div class="d-flex align-items-center gap-2">
-                            <i class="bi bi-check-circle-fill fs-3 text-success"></i>
+                    <div class="alert alert-success border-2 border-success rounded-3 p-3 mb-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <i class="bi bi-check-circle-fill fs-3 text-success flex-shrink-0" aria-hidden="true"></i>
                             <div>
                                 <strong>¡Comanda de Producción Preparada!</strong>
                                 <div class="small" id="modalTicketsBannerMsg">Se emiten tickets únicamente para las zonas con pedidos reales:</div>
@@ -702,10 +704,10 @@
                         </div>
                     </div>
 
-                    <div class="row g-4 justify-content-center">
+                    <div class="row g-3 g-md-4 justify-content-center">
                         
                         <!-- TICKET 1: COCINA (80mm Monocromático B&W Sin Emojis) -->
-                        <div class="col-md-6 d-flex justify-content-center" id="colTicketCocina">
+                        <div class="col-12 col-lg-6 d-flex justify-content-center" id="colTicketCocina">
                             <div class="thermal-ticket-card" id="ticketTermicoCocina">
                                 <div class="thermal-ticket-header">
                                     <div class="thermal-header-company">SAFARI ADVENTURE</div>
@@ -757,7 +759,7 @@
                         </div>
 
                         <!-- TICKET 2: BARRA / CAFETERÍA (80mm Monocromático B&W Sin Emojis) -->
-                        <div class="col-md-6 d-flex justify-content-center" id="colTicketBarra">
+                        <div class="col-12 col-lg-6 d-flex justify-content-center" id="colTicketBarra">
                             <div class="thermal-ticket-card" id="ticketTermicoBarra">
                                 <div class="thermal-ticket-header">
                                     <div class="thermal-header-company">SAFARI ADVENTURE</div>
@@ -811,16 +813,16 @@
                     </div>
 
                 </div>
-                <div class="modal-footer bg-light p-3 d-flex justify-content-between flex-wrap gap-2">
-                    <div class="d-flex gap-2">
-                        <button type="button" class="btn btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">
+                <div class="modal-footer bg-light p-3 d-flex justify-content-between align-items-center flex-wrap gap-2 mesero-tickets-footer">
+                    <div class="d-flex gap-2 align-items-center flex-wrap mesero-tickets-secondary-actions">
+                        <button type="button" class="btn btn-outline-secondary rounded-pill px-3 text-nowrap" data-bs-dismiss="modal">
                             Cerrar
                         </button>
-                        <button type="button" class="btn btn-dark rounded-pill px-4 fw-bold shadow-sm" data-mesero-action="print">
+                        <button type="button" class="btn btn-dark rounded-pill px-3 px-md-4 fw-bold shadow-sm text-nowrap" data-mesero-action="print">
                             <i class="bi bi-printer me-1" aria-hidden="true"></i> Imprimir Comandas (80mm)
                         </button>
                     </div>
-                    <button type="button" class="btn btn-success rounded-pill px-4 fw-bold shadow-sm" data-mesero-action="enviar-comanda">
+                    <button type="button" class="btn btn-success rounded-pill px-4 fw-bold shadow-sm mesero-tickets-primary-action" data-mesero-action="enviar-comanda">
                         <i class="bi bi-send-check-fill me-1" aria-hidden="true"></i> Despachar Pedido a Preparar
                     </button>
                 </div>

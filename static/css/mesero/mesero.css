@@ -679,15 +679,15 @@
     }
 
     .qty-control-btn {
-        width: 40px !important;
-        height: 40px !important;
-        font-size: 1.1rem;
+        width: 44px !important;
+        height: 44px !important;
+        font-size: 1.15rem;
     }
 
     .btn-nota-plato {
-        padding: 6px 12px;
-        min-height: 40px;
-        font-size: 0.82rem;
+        padding: 8px 14px;
+        min-height: 44px;
+        font-size: 0.85rem;
     }
 }
 
@@ -1319,4 +1319,141 @@ body.safari-mesero-movil #modalDetalleCuenta .table td {
 
 body.safari-mesero-movil #modalDetalleTotal {
     font-size: 1.55rem !important;
+}
+
+/* Accesibilidad y distribución móvil optimizada para Mesero */
+:is(.mesa-card, .btn-comensal, .filter-cat-btn, .qty-control-btn, .btn-nota-plato, .mobile-tab-btn, .btn-ver-comanda-flotante, .btn-despachar-comanda):focus-visible {
+    outline: 2.5px solid var(--safari-red);
+    outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+    .btn-comensal {
+        min-width: 40px;
+        min-height: 40px;
+    }
+}
+
+body.safari-mesero-movil .btn-comensal {
+    min-width: 40px;
+    min-height: 40px;
+}
+
+body.safari-mesero-movil .qty-control-btn {
+    width: 44px !important;
+    height: 44px !important;
+}
+
+body.safari-mesero-movil .btn-nota-plato,
+body.safari-mesero-movil .btn-ver-comanda-flotante {
+    min-height: 44px;
+}
+
+body.safari-mesero-movil .mesero-cuenta-actions {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px !important;
+    width: 100%;
+}
+
+body.safari-mesero-movil .mesero-cuenta-actions .btn {
+    min-height: 42px;
+    width: 100%;
+    justify-content: center;
+    display: inline-flex;
+    align-items: center;
+}
+
+body.safari-mesero-movil .mesero-cuenta-actions [data-mesero-action="cerrar-cuenta"] {
+    grid-column: 1 / -1;
+    min-height: 46px;
+}
+
+@media (max-width: 768px) {
+    .mesero-cuenta-actions {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px !important;
+        width: 100%;
+    }
+
+    .mesero-cuenta-actions .btn {
+        min-height: 42px;
+        width: 100%;
+        justify-content: center;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .mesero-cuenta-actions [data-mesero-action="cerrar-cuenta"] {
+        grid-column: 1 / -1;
+        min-height: 46px;
+    }
+}
+
+/* Modal Despacho y Emisión de Tickets por Zona (80mm legible sin cortes en móvil) */
+#modalTickets .thermal-ticket-meta > div > span:first-child {
+    white-space: nowrap;
+    flex-shrink: 0;
+    margin-right: 6px;
+}
+
+body.safari-mesero-movil #modalTickets .thermal-ticket-card {
+    width: 100%;
+    max-width: 320px;
+    margin: 0 auto;
+}
+
+body.safari-mesero-movil #modalTickets .mesero-tickets-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+}
+
+body.safari-mesero-movil #modalTickets .mesero-tickets-primary-action {
+    width: 100%;
+    min-height: 46px;
+}
+
+body.safari-mesero-movil #modalTickets .mesero-tickets-secondary-actions {
+    width: 100%;
+    display: flex;
+    gap: 8px;
+}
+
+body.safari-mesero-movil #modalTickets .mesero-tickets-secondary-actions > button:first-child {
+    flex: 0 0 auto;
+}
+
+body.safari-mesero-movil #modalTickets .mesero-tickets-secondary-actions > button:last-child {
+    flex: 1 1 auto;
+}
+
+@media (max-width: 767.98px) {
+    #modalTickets .thermal-ticket-card {
+        width: 100%;
+        max-width: 320px;
+        margin: 0 auto;
+    }
+
+    #modalTickets .mesero-tickets-footer {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    #modalTickets .mesero-tickets-primary-action {
+        width: 100%;
+        min-height: 46px;
+    }
+
+    #modalTickets .mesero-tickets-secondary-actions {
+        width: 100%;
+    }
+
+    #modalTickets .mesero-tickets-secondary-actions > button:first-child {
+        flex: 0 0 auto;
+    }
+
+    #modalTickets .mesero-tickets-secondary-actions > button:last-child {
+        flex: 1 1 auto;
+    }
 }

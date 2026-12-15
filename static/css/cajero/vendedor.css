@@ -411,3 +411,35 @@
     flex-direction: column;
     min-height: 0;
 }
+
+/* Accesibilidad y distribución mejorada en Vista Cajero */
+.safari-header .btn:focus-visible,
+.btn-crear-ticket:focus-visible,
+#panelMesasSalonCajero .btn:focus-visible,
+#seccionVentasRecientesCajero .btn:focus-visible {
+    outline: 2.5px solid var(--safari-red);
+    outline-offset: 2px;
+}
+
+.safari-mesa-card {
+    transition: box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+.safari-mesa-card:hover,
+.safari-mesa-card:focus-within {
+    box-shadow: 0 6px 14px rgba(15, 23, 42, 0.09);
+}
+
+#panelMesasSalonCajero .safari-mesa-card .btn {
+    min-height: 34px;
+    font-size: 0.78rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+@media (max-width: 576px) {
+    #panelMesasSalonCajero .safari-mesa-card .btn {
+        min-height: 44px;
+    }
+}
