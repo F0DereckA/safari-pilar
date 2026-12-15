@@ -2001,6 +2001,9 @@ async function autoSincronizarMesasMesero(forzar = false) {
         const doc = parser.parseFromString(textoHtml, 'text/html');
         if (!doc.getElementById('meseroConfigData')) throw new Error('Respuesta de pantalla incompleta');
         if (revisionLecturas !== window.SafariSync.revision) return;
+        const scrollPos = window.scrollY;
+        const shellEl = document.getElementById('meseroAppShell');
+        const shellScroll = shellEl ? shellEl.scrollTop : 0;
         window.SafariSync.reconcileReady(doc);
 
         // 1. Actualizar datos vivos de cuentas abiertas, comandas activas y estado de apertura de caja
@@ -2124,6 +2127,8 @@ async function autoSincronizarMesasMesero(forzar = false) {
             }
             actualizarEstadoCuentaMesa(mesaSeleccionada.id);
         }
+        window.scrollTo(0, scrollPos);
+        if (shellEl) shellEl.scrollTop = shellScroll;
         if (versionPendiente !== null) ultimaVersionDeltaMesero = versionPendiente;
     } catch (err) {
         // Silencioso ante contingencias de red

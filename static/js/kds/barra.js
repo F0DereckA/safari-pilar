@@ -701,9 +701,7 @@ async function autoActualizarBarra(forzar = false) {
             }
         });
 
-        if (Math.abs(window.scrollY - scrollActual) < 10) {
-            window.scrollTo(0, scrollActual);
-        }
+        window.scrollTo(0, scrollActual);
         if (typeof limpiarFalloRedBarra === 'function') limpiarFalloRedBarra();
         if (versionPendiente !== null) ultimaVersionDeltaBarra = versionPendiente;
     } catch (err) {

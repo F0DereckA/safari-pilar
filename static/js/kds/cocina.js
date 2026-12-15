@@ -702,9 +702,7 @@ async function autoActualizarCocina(forzar = false) {
             }
         });
 
-        if (Math.abs(window.scrollY - scrollActual) < 10) {
-            window.scrollTo(0, scrollActual);
-        }
+        window.scrollTo(0, scrollActual);
         if (typeof limpiarFalloRedKds === 'function') limpiarFalloRedKds();
         if (versionPendiente !== null) ultimaVersionDeltaCocina = versionPendiente;
     } catch (err) {

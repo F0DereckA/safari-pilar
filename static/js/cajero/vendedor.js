@@ -860,6 +860,7 @@ async function autoActualizarVendedor(forzar = false) {
         const doc = parser.parseFromString(html, 'text/html');
         if (!doc.getElementById('vendedorConfigData')) throw new Error('Respuesta de pantalla incompleta');
         if (revisionLecturas !== window.SafariSync.revision) return;
+        const scrollPos = window.scrollY;
         window.SafariSync.reconcileReady(doc);
         actualizarResumenArqueoDesdeDocumento(doc);
 
@@ -874,6 +875,7 @@ async function autoActualizarVendedor(forzar = false) {
                 actualEl.innerHTML = nuevoEl.innerHTML;
             }
         });
+        window.scrollTo(0, scrollPos);
         if (versionPendiente !== null) ultimaVersionDeltaCajero = versionPendiente;
     } catch (err) {
         // Silencioso ante microcortes de red

@@ -152,3 +152,102 @@ function abrirFormularioGestion() {
 
 window.addEventListener('load', abrirFormularioGestion);
 window.addEventListener('hashchange', abrirFormularioGestion);
+
+// Sincronización en vivo sin F5 y con preservación de scroll para submódulos administrativos
+(function iniciarSyncAdminGenerico() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    let ultimaVersionAdmin = null;
+    let sincronizando = false;
+    let timer = null;
+
+    function tieneSyncPropio() {
+        return Boolean(
+            document.querySelector('script[src*="panel_principal.js"], script[src*="dashboard.js"]')
+        );
+    }
+
+    function usuarioEditandoOConDialogo() {
+        if (document.querySelector('.modal.show, .swal2-container')) return true;
+        const activo = document.activeElement;
+        if (activo && activo.closest('main') && /^(INPUT|TEXTAREA|SELECT)$/i.test(activo.tagName)) {
+            return true;
+        }
+        return false;
+    }
+
+    async function ejecutarSync(forzar = false) {
+        if (tieneSyncPropio()) return;
+        if (document.visibilityState && document.visibilityState !== 'visible') return;
+        if (sincronizando) return;
+        sincronizando = true;
+        try {
+            const fetcher = window.SafariSync?.fetch || window.fetch.bind(window);
+            const deltaResp = await fetcher('/api/sincronizacion/estado/?zona=ADMIN', {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (!deltaResp.ok) return;
+            const delta = await deltaResp.json();
+            if (!delta || !delta.ok) return;
+
+            if (ultimaVersionAdmin === null && !forzar) {
+                ultimaVersionAdmin = delta.version;
+                return;
+            }
+            if (!forzar && ultimaVersionAdmin === delta.version) {
+                return;
+            }
+            if (usuarioEditandoOConDialogo()) {
+                return;
+            }
+
+            const htmlResp = await fetcher(window.location.href, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (!htmlResp.ok) return;
+            const html = await htmlResp.text();
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const nuevoMain = doc.querySelector('main');
+            const actualMain = document.querySelector('main');
+            if (!nuevoMain || !actualMain) return;
+            if (usuarioEditandoOConDialogo()) return;
+
+            if (nuevoMain.innerHTML !== actualMain.innerHTML) {
+                const scrollPos = window.scrollY;
+                actualMain.innerHTML = nuevoMain.innerHTML;
+                if (typeof window.SafariFiltroEnVivo?.reaplicar === 'function') {
+                    window.SafariFiltroEnVivo.reaplicar();
+                }
+                window.scrollTo(0, scrollPos);
+            }
+            ultimaVersionAdmin = delta.version;
+        } catch (err) {
+            // Silencioso ante microcortes de red
+        } finally {
+            sincronizando = false;
+            clearTimeout(timer);
+            timer = setTimeout(() => ejecutarSync(false), 5000);
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        if (tieneSyncPropio()) return;
+        timer = setTimeout(() => ejecutarSync(false), 5000);
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && !tieneSyncPropio()) {
+            ejecutarSync(false);
+        }
+    });
+
+    window.addEventListener('online', () => {
+        if (!tieneSyncPropio()) ejecutarSync(false);
+    });
+
+    window.SafariSyncBus?.subscribe((ev) => {
+        if (!tieneSyncPropio() && ev && ev.type) {
+            ejecutarSync(false);
+        }
+    });
+})();
