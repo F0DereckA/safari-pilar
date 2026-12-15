@@ -64,7 +64,7 @@ echo ===========================================================================
 echo   SAFARI PILAR - SERVIDOR LOCAL MULTI-DISPOSITIVO (0.0.0.0:8000)
 echo ============================================================================
 echo.
-echo   Sistema listo. Abriendo http://127.0.0.1:8000/ en tu navegador...
+echo   Sistema listo. Abriendo las 5 sesiones locales en tu navegador...
 echo.
 echo   Perfiles locales multi-IP (cada IP mantiene su sesion aislada):
 echo     1. Admin  : http://127.0.0.1:8000
@@ -78,7 +78,7 @@ echo ===========================================================================
 echo.
 
 if not defined SAFARI_NO_BROWSER (
-    start "" /b powershell -NoProfile -WindowStyle Hidden -Command "for ($i=0; $i -lt 30; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', 8000); $c.Close(); Start-Process 'http://127.0.0.1:8000/'; break } catch { Start-Sleep -Milliseconds 400 } }"
+    start "" /b powershell -NoProfile -WindowStyle Hidden -Command "for ($i=0; $i -lt 30; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', 8000); $c.Close(); foreach ($ip in '127.0.0.1','127.0.0.2','127.0.0.3','127.0.0.4','127.0.0.5') { Start-Process ('http://' + $ip + ':8000/'); Start-Sleep -Milliseconds 250 }; break } catch { Start-Sleep -Milliseconds 400 } }"
 )
 
 "%SAFARI_PY%" manage.py runserver 0.0.0.0:8000
