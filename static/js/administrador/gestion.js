@@ -212,7 +212,11 @@ function guardarMenuGestionAjax(e, menuId) {
 
             mostrarToastSafari(data.mensaje || '¡Carta actualizada en tiempo real!');
         } else {
-            alert(data.mensaje || 'Error al guardar la carta');
+            if (typeof window.safariAlert === 'function') {
+                window.safariAlert({ icon: 'error', title: 'No se pudo guardar', text: data.mensaje || 'Error al guardar la carta' });
+            } else if (window.Swal) {
+                window.Swal.fire({ icon: 'error', title: 'No se pudo guardar', text: data.mensaje || 'Error al guardar la carta' });
+            }
         }
     })
     .catch(err => {
@@ -295,7 +299,11 @@ function guardarOfertaGestionAjax(e, prodId) {
             }
             mostrarToastSafari(data.mensaje || '¡Oferta actualizada en tiempo real!');
         } else {
-            alert(data.mensaje || 'Error al guardar la oferta');
+            if (typeof window.safariAlert === 'function') {
+                window.safariAlert({ icon: 'error', title: 'No se pudo guardar', text: data.mensaje || 'Error al guardar la oferta' });
+            } else if (window.Swal) {
+                window.Swal.fire({ icon: 'error', title: 'No se pudo guardar', text: data.mensaje || 'Error al guardar la oferta' });
+            }
         }
     })
     .catch(err => {

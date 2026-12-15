@@ -1,17 +1,29 @@
-<label class="col-md-4 small fw-bold text-secondary">
-    Días de aplicación
-    <input name="dias_aplicables" class="form-control" maxlength="50" value="TODOS" required>
-    <small>TODOS o días separados por coma (LUN, MAR, MIE, JUE, VIE, SAB, DOM)</small>
-</label>
-<label class="col-md-4 small fw-bold text-secondary">
-    Hora de inicio
-    <input type="time" name="hora_inicio" class="form-control">
-</label>
-<label class="col-md-4 small fw-bold text-secondary">
-    Hora de término
-    <input type="time" name="hora_fin" class="form-control">
-</label>
-<label class="col-md-4 small fw-bold text-secondary">
-    Precio de la segunda unidad (CLP)
-    <input type="number" name="precio_segunda_unidad" class="form-control" min="0" max="99999999" step="1">
-</label>
+<div class="col-md-4 col-lg-3">
+    <label class="form-label small fw-bold text-secondary w-100 mb-0">
+        Días de aplicación:
+        <input type="text" name="dias_aplicables" class="form-control form-control-sm mt-1" maxlength="50" value="TODOS" required>
+    </label>
+    <div class="d-flex gap-1 flex-wrap mt-1">
+        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0" data-preset-dias="TODOS">Todos</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0" data-preset-dias="LUN,MAR,MIE,JUE,VIE">Lun-Vie</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0" data-preset-dias="SAB,DOM">Fin sem.</button>
+    </div>
+</div>
+<div class="col-md-4 col-lg-3">
+    <label class="form-label small fw-bold text-secondary w-100 mb-0">
+        Hora inicio (Opcional):
+        <input type="time" name="hora_inicio" class="form-control form-control-sm mt-1">
+    </label>
+</div>
+<div class="col-md-4 col-lg-3">
+    <label class="form-label small fw-bold text-secondary w-100 mb-0">
+        Hora término (Opcional):
+        <input type="time" name="hora_fin" class="form-control form-control-sm mt-1">
+    </label>
+</div>
+<div class="col-md-4 col-lg-3">
+    <label class="form-label small fw-bold text-secondary w-100 mb-0">
+        Precio 2da unidad (CLP):
+        <input type="number" name="precio_segunda_unidad" class="form-control form-control-sm mt-1" min="0" max="99999999" step="1">
+    </label>
+</div>

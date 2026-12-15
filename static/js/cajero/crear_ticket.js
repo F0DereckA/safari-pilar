@@ -1410,7 +1410,8 @@ async function confirmarConsumoInterno() {
                     <small class="text-muted">No se suma a la recaudación de caja.</small>`,
 
                 icon: "success",
-
+                timer: 4000,
+                timerProgressBar: true,
                 confirmButtonText: "Aceptar"
 
             });
@@ -2444,11 +2445,10 @@ async function verificarCodigoQR() {
 
 
     if (!codigo) {
-
-        alert('Por favor ingresa o escanea un código QR o de barra.');
-
+        if (window.Swal) {
+            window.Swal.fire({ icon: 'warning', title: 'Código requerido', text: 'Por favor ingresa o escanea un código QR o de barra.' });
+        }
         return;
-
     }
 
 

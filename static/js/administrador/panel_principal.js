@@ -131,10 +131,10 @@ document.addEventListener('submit', async function (event) {
         ultimaVersionDeltaAdmin = null;
         await autoActualizarAdminLive(true);
     } catch (err) {
-        if (window.Swal) {
+        if (typeof window.safariAlert === 'function') {
+            window.safariAlert({ icon: 'error', title: 'No se pudo cerrar', text: err.message || 'Error al finalizar jornada.' });
+        } else if (window.Swal) {
             window.Swal.fire({ icon: 'error', title: 'No se pudo cerrar', text: err.message || 'Error al finalizar jornada.' });
-        } else {
-            alert(err.message || 'Error al finalizar jornada.');
         }
     } finally {
         if (submitBtn) submitBtn.disabled = false;

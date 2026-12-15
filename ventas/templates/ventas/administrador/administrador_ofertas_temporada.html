@@ -49,11 +49,11 @@
                         <i class="bi bi-tags-fill text-danger me-2"></i>Centro de Promociones & Descuentos
                     </h2>
                     <span class="badge bg-warning text-dark px-3 py-1 rounded-pill fw-bold">
-                        <i class="bi bi-shield-check me-1"></i>Módulo Administrador Realista
+                        <i class="bi bi-shield-check me-1"></i>Motor Comercial Activo
                     </span>
                 </div>
                 <p class="text-muted small mb-0 mt-1">
-                    En el POS se aplica automáticamente la campaña vigente que más ahorra al cliente según los productos, el mínimo de compra y el medio de pago. Las campañas no se suman entre sí ni se aplican con descuento de funcionario. Por ejemplo, un 10 % sobre $10.000 descuenta $1.000 si no hay tope.
+                    El POS aplica automáticamente la promoción vigente más conveniente según producto, compra mínima y medio de pago (no acumulables con descuento de funcionario).
                 </p>
             </div>
             <div class="d-flex gap-2">
@@ -170,7 +170,7 @@
                                             <span class="badge bg-light text-muted border">{{ p.categoria.nombre|default:"General" }}</span>
                                         </td>
                                         <td>
-                                            <span class="fw-bold text-secondary">${{ p.precio_base|floatformat:0 }} CLP</span>
+                                            <span class="fw-bold text-secondary">{{ p.precio_base|pesos_clp }} CLP</span>
                                         </td>
                                         <td>
                                             {% if p.tipo_oferta == 'SEGUNDA_1' %}
@@ -417,7 +417,7 @@
     <div class="modal fade" id="modalNuevaPromoProducto" tabindex="-1" aria-labelledby="modalNuevaPromoProductoLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">
-                <div class="modal-header bg-warning text-dark py-3 px-4">
+                <div class="modal-header bg-warning text-dark py-2 px-4">
                     <h2 class="modal-title h5 font-oswald text-uppercase fw-bold" id="modalNuevaPromoProductoLabel">
                         <i class="bi bi-tag-fill me-2"></i>Asignar Promoción a Producto
                     </h2>
@@ -426,11 +426,11 @@
                 <form method="POST" action="{% url 'administrador_ofertas_temporada' %}">
                     {% csrf_token %}
                     <input type="hidden" name="accion" value="guardar_promo_producto">
-                    <div class="modal-body p-4">
+                    <div class="modal-body p-3">
                         <!-- Producto -->
-                        <div class="mb-3">
-                            <label for="promoProductoId" class="form-label small fw-bold text-dark">Producto Gastronómico:</label>
-                            <select id="promoProductoId" name="producto_id" class="form-select rounded-3" required>
+                        <div class="mb-2">
+                            <label for="promoProductoId" class="form-label small fw-bold text-dark mb-1">Producto Gastronómico:</label>
+                            <select id="promoProductoId" name="producto_id" class="form-select form-select-sm rounded-3" required>
                                 <option value="">-- Seleccionar producto de la carta --</option>
                                 {% for prod in todos_productos %}
                                 <option value="{{ prod.id }}">
@@ -444,14 +444,14 @@
                         <div class="mb-3">
                             <label for="promoTipoOferta" class="form-label small fw-bold text-dark">Tipo de Promoción:</label>
                             <select name="tipo_oferta" id="promoTipoOferta" class="form-select rounded-3" required>
-                                <option value="SEGUNDA_1" selected>Segunda Unidad a Precio Especial ($1, $5, $500 o a medida)</option>
+                                <option value="SEGUNDA_1" selected>Segunda Unidad a Precio Especial ($1, $5, $500...)</option>
                                 <option value="2X1">Lleva 2 y Paga 1 (2x1)</option>
                                 <option value="3X2">Lleva 3 y Paga 2 (3x2)</option>
                                 <option value="DESCUENTO_PCT">Descuento Porcentual (%)</option>
                                 <option value="PRECIO_FIJO">Precio Promocional Fijo</option>
-                                <option value="SEGUNDA_PCT">Segunda Unidad con % de Descuento (ej. 2da al 50%)</option>
-                                <option value="LLEVA_2_POR">Pack Lleva 2 por Precio Fijo (ej. 2 hamburguesas por $12.000)</option>
-                                <option value="CANTIDAD_MINIMA">Precio Rebajado por Volumen (desde X unidades)</option>
+                                <option value="SEGUNDA_PCT">Segunda Unidad con % de Descuento (ej. 50%)</option>
+                                <option value="LLEVA_2_POR">Pack 2 Unidades por Precio Fijo</option>
+                                <option value="CANTIDAD_MINIMA">Precio Rebajado por Volumen (desde X un.)</option>
                             </select>
                         </div>
 
@@ -464,12 +464,12 @@
                                 <span class="input-group-text">CLP</span>
                             </div>
                             <!-- Presets Rápidos -->
-                            <div class="d-flex gap-1 mt-2 flex-wrap">
-                                <button type="button" class="btn btn-xs btn-outline-warning btn-preset-precio" data-valor="1">$1 (Ley 20.956)</button>
-                                <button type="button" class="btn btn-xs btn-outline-secondary btn-preset-precio" data-valor="5">$5 Moneda</button>
-                                <button type="button" class="btn btn-xs btn-outline-secondary btn-preset-precio" data-valor="500">$500</button>
-                                <button type="button" class="btn btn-xs btn-outline-secondary btn-preset-precio" data-valor="990">$990</button>
-                                <button type="button" class="btn btn-xs btn-outline-secondary btn-preset-precio" data-valor="1500">$1.500</button>
+                            <div class="d-flex gap-2 mt-2 flex-wrap">
+                                <button type="button" class="btn btn-sm btn-outline-warning rounded-pill px-2 py-0 btn-preset-precio" data-valor="1">$1 (Ley 20.956)</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0 btn-preset-precio" data-valor="5">$5</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0 btn-preset-precio" data-valor="500">$500</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0 btn-preset-precio" data-valor="990">$990</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0 btn-preset-precio" data-valor="1500">$1.500</button>
                             </div>
                         </div>
 
@@ -495,15 +495,15 @@
 
                         <!-- Límite por Ticket / Mesa -->
                         <div class="mb-3">
-                            <label for="promoLimitePorTicket" class="form-label small fw-bold text-dark">Límite de Promociones por Ticket / Comanda:</label>
+                            <label for="promoLimitePorTicket" class="form-label small fw-bold text-dark">Límite por Ticket / Comanda:</label>
                             <input type="number" id="promoLimitePorTicket" name="limite_oferta_por_ticket" class="form-control" value="0" min="0" max="100" placeholder="0 = Ilimitado">
-                            <div class="form-text small">Indica cuántas promociones se pueden aplicar como máximo por comanda (0 para ilimitadas).</div>
+                            <div class="form-text small">0 = sin límite de usos por comanda.</div>
                         </div>
 
                         <!-- Etiqueta Comercial Visible -->
                         <div class="mb-3">
-                            <label for="promoDescripcionOferta" class="form-label small fw-bold text-dark">Descripción Comercial / Etiqueta Visible:</label>
-                            <input type="text" id="promoDescripcionOferta" name="descripcion_oferta" class="form-control" maxlength="120" placeholder="Ej: ¡2da hamburguesa por solo $1 peso con moneda física!">
+                            <label for="promoDescripcionOferta" class="form-label small fw-bold text-dark">Etiqueta Visible en POS / Ticket (Opcional):</label>
+                            <input type="text" id="promoDescripcionOferta" name="descripcion_oferta" class="form-control" maxlength="120" placeholder="Ej: 2da unidad a $1 (Ley 20.956)">
                         </div>
                     </div>
                     <div class="modal-footer bg-light p-3 border-top">
@@ -598,26 +598,29 @@
 
     <!-- MODAL 3: NUEVA CAMPAÑA DE TEMPORADA / MEDIOS DE PAGO -->
     <div class="modal fade" id="modalNuevaCampana" tabindex="-1" aria-labelledby="modalNuevaCampanaLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-dialog modal-dialog-centered modal-xl">
             <div class="modal-content card-safari overflow-hidden border-0 shadow-lg">
-                <div class="modal-header bg-danger text-white py-3 px-4">
+                <div class="modal-header bg-danger text-white py-2 px-4">
                     <h2 class="modal-title h5 font-oswald text-uppercase" id="modalNuevaCampanaLabel"><i class="bi bi-credit-card-2-front-fill me-2"></i>Nueva Campaña / Convenio de Pago</h2>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <form method="POST" action="{% url 'administrador_ofertas_temporada' %}">
                     {% csrf_token %}
                     <input type="hidden" name="accion" value="crear">
-                    <div class="modal-body p-4">
-                        <div class="row g-3">
+                    <div class="modal-body p-3">
+                        <div class="row g-2">
+                            <div class="col-12">
+                                <div class="border-bottom pb-1 small fw-bold text-uppercase text-muted">1. Identificación y Medio de Pago</div>
+                            </div>
                             <!-- Nombre -->
-                            <div class="col-md-7">
-                                <label for="campanaNombre" class="form-label small fw-bold text-secondary">Nombre de la Campaña:</label>
-                                <input type="text" id="campanaNombre" name="nombre" class="form-control" maxlength="100" required placeholder="Ej: 15% Descuento Tarjeta Santander, Promo Invierno">
+                            <div class="col-md-6 col-lg-3">
+                                <label for="campanaNombre" class="form-label small fw-bold text-secondary mb-1">Nombre de la Campaña:</label>
+                                <input type="text" id="campanaNombre" name="nombre" class="form-control form-control-sm" maxlength="100" required placeholder="Ej: 15% Santander">
                             </div>
                             <!-- Tipo Campaña -->
-                            <div class="col-md-5">
-                                <label for="campanaTipo" class="form-label small fw-bold text-secondary">Tipo de Campaña:</label>
-                                <select name="tipo_campana" id="campanaTipo" class="form-select" required>
+                            <div class="col-md-6 col-lg-3">
+                                <label for="campanaTipo" class="form-label small fw-bold text-secondary mb-1">Tipo de Campaña:</label>
+                                <select name="tipo_campana" id="campanaTipo" class="form-select form-select-sm" required>
                                     <option value="GENERAL">Descuento General de Temporada</option>
                                     <option value="MEDIO_PAGO" selected>Descuento por Medio de Pago / Tarjeta</option>
                                     <option value="SEGUNDA_UNIDAD">Segunda unidad a precio especial</option>
@@ -626,104 +629,110 @@
                             </div>
 
                             <!-- Medio de Pago Requerido -->
-                            <div class="col-md-6" id="grupoMedioPago">
-                                <label for="campanaMedioPago" class="form-label small fw-bold text-secondary">Medio de Pago Requerido:</label>
-                                <select id="campanaMedioPago" name="medio_pago_requerido" class="form-select">
-                                    <option value="TODOS">Todos los medios de pago</option>
-                                    <option value="DEBITO" selected>Tarjeta de Débito (Redcompra)</option>
-                                    <option value="CREDITO">Tarjeta de Crédito (Transbank/Bancos)</option>
+                            <div class="col-md-6 col-lg-3" id="grupoMedioPago">
+                                <label for="campanaMedioPago" class="form-label small fw-bold text-secondary mb-1">Medio de Pago:</label>
+                                <select id="campanaMedioPago" name="medio_pago_requerido" class="form-select form-select-sm">
+                                    <option value="TODOS">Todos los medios</option>
+                                    <option value="DEBITO" selected>Débito (Redcompra)</option>
+                                    <option value="CREDITO">Crédito (Transbank)</option>
                                     <option value="EFECTIVO">Efectivo</option>
-                                    <option value="TRANSFERENCIA">Transferencia Bancaria</option>
+                                    <option value="TRANSFERENCIA">Transferencia</option>
                                 </select>
                             </div>
 
                             <!-- Banco / Convenio -->
-                            <div class="col-md-6" id="grupoBanco">
-                                <label for="campanaBanco" class="form-label small fw-bold text-secondary">Banco / Tarjeta en Convenio:</label>
-                                <input type="text" id="campanaBanco" name="banco_convenio" class="form-control" maxlength="100" placeholder="Ej: Banco Santander, BancoEstado, Tarjeta Safari, Visa">
+                            <div class="col-md-6 col-lg-3" id="grupoBanco">
+                                <label for="campanaBanco" class="form-label small fw-bold text-secondary mb-1">Banco / Tarjeta:</label>
+                                <input type="text" id="campanaBanco" name="banco_convenio" class="form-control form-control-sm" maxlength="100" placeholder="Ej: Santander, Visa">
                             </div>
 
+                            <div class="col-12 mt-2">
+                                <div class="border-bottom pb-1 small fw-bold text-uppercase text-muted">2. Vigencia, Horario y Beneficio</div>
+                            </div>
                             <!-- Porcentaje de Descuento -->
                             {% include 'ventas/administrador/administrador_campos_campana.html' %}
-                            <div class="col-md-4">
-                                <label for="campanaDescuentoPct" class="form-label small fw-bold text-secondary">Descuento (%):</label>
-                                <div class="input-group">
+                            <div class="col-md-4 col-lg-3">
+                                <label for="campanaDescuentoPct" class="form-label small fw-bold text-secondary mb-1">Descuento (%):</label>
+                                <div class="input-group input-group-sm">
                                     <input type="number" id="campanaDescuentoPct" name="descuento_porcentaje" class="form-control" required min="0.01" step="0.01" max="100" value="15">
                                     <span class="input-group-text">%</span>
                                 </div>
                             </div>
 
                             <!-- Compra Mínima -->
-                            <div class="col-md-4">
-                                <label for="campanaMontoMinimo" class="form-label small fw-bold text-secondary">Compra Mínima (CLP):</label>
-                                <div class="input-group">
+                            <div class="col-md-4 col-lg-2">
+                                <label for="campanaMontoMinimo" class="form-label small fw-bold text-secondary mb-1">Mínimo (CLP):</label>
+                                <div class="input-group input-group-sm">
                                     <span class="input-group-text">$</span>
                                     <input type="number" id="campanaMontoMinimo" name="monto_minimo_compra" class="form-control" value="0" min="0" max="10000000">
                                 </div>
                             </div>
 
                             <!-- Tope Descuento -->
-                            <div class="col-md-4">
-                                <label for="campanaTopeDesc" class="form-label small fw-bold text-secondary">Tope Descuento (CLP):</label>
-                                <div class="input-group">
+                            <div class="col-md-4 col-lg-2">
+                                <label for="campanaTopeDesc" class="form-label small fw-bold text-secondary mb-1">Tope (CLP):</label>
+                                <div class="input-group input-group-sm">
                                     <span class="input-group-text">$</span>
                                     <input type="number" id="campanaTopeDesc" name="tope_descuento_clp" class="form-control" value="5000" min="0" max="10000000" placeholder="0 = Sin tope">
                                 </div>
                             </div>
 
                             <!-- Límite de Usos -->
-                            <div class="col-md-4">
-                                <label for="campanaLimiteUsos" class="form-label small fw-bold text-secondary">Límite Máximo de Usos:</label>
-                                <input type="number" id="campanaLimiteUsos" name="limite_usos" class="form-control" value="0" min="0" max="100000" placeholder="0 = Ilimitado">
+                            <div class="col-md-4 col-lg-2">
+                                <label for="campanaLimiteUsos" class="form-label small fw-bold text-secondary mb-1">Usos (0=ilimit.):</label>
+                                <input type="number" id="campanaLimiteUsos" name="limite_usos" class="form-control form-control-sm" value="0" min="0" max="100000" placeholder="0 = Ilimitado">
                             </div>
 
                             <!-- Fecha Inicio -->
-                            <div class="col-md-4">
-                                <label for="campanaFechaInicio" class="form-label small fw-bold text-secondary">Fecha Inicio:</label>
-                                <input type="date" id="campanaFechaInicio" name="fecha_inicio" class="form-control" required value="{% now 'Y-m-d' %}">
+                            <div class="col-md-4 col-lg-3">
+                                <label for="campanaFechaInicio" class="form-label small fw-bold text-secondary mb-1">Fecha Inicio:</label>
+                                <input type="date" id="campanaFechaInicio" name="fecha_inicio" class="form-control form-control-sm" required value="{% now 'Y-m-d' %}">
                             </div>
 
                             <!-- Fecha Fin -->
-                            <div class="col-md-4">
-                                <label for="campanaFechaFin" class="form-label small fw-bold text-secondary">Fecha Fin:</label>
-                                <input type="date" id="campanaFechaFin" name="fecha_fin" class="form-control" required>
+                            <div class="col-md-4 col-lg-3">
+                                <label for="campanaFechaFin" class="form-label small fw-bold text-secondary mb-1">Fecha Fin:</label>
+                                <input type="date" id="campanaFechaFin" name="fecha_fin" class="form-control form-control-sm" required>
                             </div>
 
+                            <div class="col-12 mt-2">
+                                <div class="border-bottom pb-1 small fw-bold text-uppercase text-muted">3. Alcance y Descripción</div>
+                            </div>
                             <!-- Categoría Opcional -->
-                            <div class="col-md-6">
-                                <label for="campanaCategoria" class="form-label small fw-bold text-secondary">Categoría Aplicable (Opcional):</label>
-                                <select id="campanaCategoria" name="categoria_aplicable" class="form-select">
-                                    <option value="">-- Toda la carta gastronómica --</option>
+                            <div class="col-md-4">
+                                <label for="campanaCategoria" class="form-label small fw-bold text-secondary mb-1">Categoría (Opcional):</label>
+                                <select id="campanaCategoria" name="categoria_aplicable" class="form-select form-select-sm">
+                                    <option value="">-- Toda la carta --</option>
                                     {% for cat in categorias %}
                                     <option value="{{ cat.id }}">{{ cat.nombre }}</option>
                                     {% endfor %}
                                 </select>
                             </div>
-                            <div class="col-md-6">
-                                <label for="campanaProducto" class="form-label small fw-bold text-secondary">Producto Específico (Opcional):</label>
-                                <select id="campanaProducto" name="producto_especifico" class="form-select">
-                                    <option value="">-- Sin restringir a un solo producto --</option>
+                            <div class="col-md-4">
+                                <label for="campanaProducto" class="form-label small fw-bold text-secondary mb-1">Producto (Opcional):</label>
+                                <select id="campanaProducto" name="producto_especifico" class="form-select form-select-sm">
+                                    <option value="">-- Todos los productos --</option>
                                     {% for prod in todos_productos %}
-                                    <option value="{{ prod.id }}">{{ prod.nombre }} (${{ prod.precio_base|floatformat:0 }} CLP)</option>
+                                    <option value="{{ prod.id }}">{{ prod.nombre }} (${{ prod.precio_base|floatformat:0 }})</option>
                                     {% endfor %}
                                 </select>
                             </div>
 
                             <!-- Descripción -->
-                            <div class="col-12">
-                                <label for="campanaDescripcion" class="form-label small fw-bold text-secondary">Descripción para Cajeros y Clientes:</label>
-                                <textarea id="campanaDescripcion" name="descripcion" class="form-control" rows="2" maxlength="250" placeholder="Detalles de aplicación del beneficio comercial..."></textarea>
+                            <div class="col-md-4">
+                                <label for="campanaDescripcion" class="form-label small fw-bold text-secondary mb-1">Descripción (Opcional):</label>
+                                <input type="text" id="campanaDescripcion" name="descripcion" class="form-control form-control-sm" maxlength="250" placeholder="Detalles para cajeros y clientes...">
                             </div>
                         </div>
 
-                        <div class="form-check form-switch mt-3">
+                        <div class="form-check form-switch mt-2">
                             <input class="form-check-input" type="checkbox" name="activa" id="checkActivaCampana" checked>
-                            <label class="form-check-label fw-bold text-dark" for="checkActivaCampana">Activar de inmediato en terminales POS y Meseros</label>
+                            <label class="form-check-label small fw-bold text-dark" for="checkActivaCampana">Activar de inmediato en terminales POS y Meseros</label>
                         </div>
                     </div>
-                    <div class="modal-footer bg-light p-3 border-top">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
-                        <button type="submit" class="btn btn-danger rounded-pill px-4 fw-bold">Guardar Campaña</button>
+                    <div class="modal-footer bg-light py-2 px-3 border-top">
+                        <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn btn-danger rounded-pill px-4 fw-bold"><i class="bi bi-check-circle-fill me-1"></i>Guardar Campaña</button>
                     </div>
                 </form>
             </div>
@@ -732,9 +741,9 @@
 
     <!-- MODAL 4: EDITAR CAMPAÑA DE TEMPORADA -->
     <div class="modal fade" id="modalEditarCampana" tabindex="-1" aria-labelledby="modalEditarCampanaLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-dialog modal-dialog-centered modal-xl">
             <div class="modal-content card-safari overflow-hidden border-0 shadow-lg">
-                <div class="modal-header bg-dark text-white py-3 px-4">
+                <div class="modal-header bg-dark text-white py-2 px-4">
                     <h2 class="modal-title h5 font-oswald text-uppercase" id="modalEditarCampanaLabel"><i class="bi bi-pencil-square me-2"></i>Editar Campaña / Convenio</h2>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
@@ -742,100 +751,100 @@
                     {% csrf_token %}
                     <input type="hidden" name="accion" value="editar_campana">
                     <input type="hidden" name="oferta_id" id="edit_oferta_id">
-                    <div class="modal-body p-4">
-                        <div class="row g-3">
-                            <div class="col-md-7">
-                                <label for="edit_campana_nombre" class="form-label small fw-bold text-secondary">Nombre de la Campaña:</label>
-                                <input type="text" name="nombre" id="edit_campana_nombre" class="form-control" maxlength="100" required>
+                    <div class="modal-body p-3">
+                        <div class="row g-2">
+                            <div class="col-md-6 col-lg-3">
+                                <label for="edit_campana_nombre" class="form-label small fw-bold text-secondary mb-1">Nombre de la Campaña:</label>
+                                <input type="text" name="nombre" id="edit_campana_nombre" class="form-control form-control-sm" maxlength="100" required>
                             </div>
-                            <div class="col-md-5">
-                                <label for="edit_campana_tipo" class="form-label small fw-bold text-secondary">Tipo de Campaña:</label>
-                                <select name="tipo_campana" id="edit_campana_tipo" class="form-select" required>
+                            <div class="col-md-6 col-lg-3">
+                                <label for="edit_campana_tipo" class="form-label small fw-bold text-secondary mb-1">Tipo de Campaña:</label>
+                                <select name="tipo_campana" id="edit_campana_tipo" class="form-select form-select-sm" required>
                                     <option value="GENERAL">Descuento General de Temporada</option>
                                     <option value="MEDIO_PAGO">Descuento por Medio de Pago / Tarjeta</option>
                                     <option value="SEGUNDA_UNIDAD">Segunda unidad a precio especial</option>
                                     <option value="HAPPY_HOUR">Happy Hour / Franja Horaria</option>
                                 </select>
                             </div>
-                            <div class="col-md-6">
-                                <label for="edit_campana_medio" class="form-label small fw-bold text-secondary">Medio de Pago Requerido:</label>
-                                <select name="medio_pago_requerido" id="edit_campana_medio" class="form-select">
-                                    <option value="TODOS">Todos los medios de pago</option>
-                                    <option value="DEBITO">Tarjeta de Débito (Redcompra)</option>
-                                    <option value="CREDITO">Tarjeta de Crédito (Transbank/Bancos)</option>
+                            <div class="col-md-6 col-lg-3">
+                                <label for="edit_campana_medio" class="form-label small fw-bold text-secondary mb-1">Medio de Pago:</label>
+                                <select name="medio_pago_requerido" id="edit_campana_medio" class="form-select form-select-sm">
+                                    <option value="TODOS">Todos los medios</option>
+                                    <option value="DEBITO">Débito (Redcompra)</option>
+                                    <option value="CREDITO">Crédito (Transbank)</option>
                                     <option value="EFECTIVO">Efectivo</option>
-                                    <option value="TRANSFERENCIA">Transferencia Bancaria</option>
+                                    <option value="TRANSFERENCIA">Transferencia</option>
                                 </select>
                             </div>
-                            <div class="col-md-6">
-                                <label for="edit_campana_banco" class="form-label small fw-bold text-secondary">Banco / Tarjeta en Convenio:</label>
-                                <input type="text" name="banco_convenio" id="edit_campana_banco" class="form-control" maxlength="100">
+                            <div class="col-md-6 col-lg-3">
+                                <label for="edit_campana_banco" class="form-label small fw-bold text-secondary mb-1">Banco / Tarjeta:</label>
+                                <input type="text" name="banco_convenio" id="edit_campana_banco" class="form-control form-control-sm" maxlength="100">
                             </div>
                             {% include 'ventas/administrador/administrador_campos_campana.html' %}
-                            <div class="col-md-4">
-                                <label for="edit_campana_pct" class="form-label small fw-bold text-secondary">Descuento (%):</label>
-                                <div class="input-group">
+                            <div class="col-md-4 col-lg-3">
+                                <label for="edit_campana_pct" class="form-label small fw-bold text-secondary mb-1">Descuento (%):</label>
+                                <div class="input-group input-group-sm">
                                     <input type="number" name="descuento_porcentaje" id="edit_campana_pct" class="form-control" required min="0.01" step="0.01" max="100">
                                     <span class="input-group-text">%</span>
                                 </div>
                             </div>
-                            <div class="col-md-4">
-                                <label for="edit_campana_minimo" class="form-label small fw-bold text-secondary">Compra Mínima (CLP):</label>
-                                <div class="input-group">
+                            <div class="col-md-4 col-lg-2">
+                                <label for="edit_campana_minimo" class="form-label small fw-bold text-secondary mb-1">Mínimo (CLP):</label>
+                                <div class="input-group input-group-sm">
                                     <span class="input-group-text">$</span>
                                     <input type="number" name="monto_minimo_compra" id="edit_campana_minimo" class="form-control" min="0" max="10000000">
                                 </div>
                             </div>
-                            <div class="col-md-4">
-                                <label for="edit_campana_tope" class="form-label small fw-bold text-secondary">Tope Descuento (CLP):</label>
-                                <div class="input-group">
+                            <div class="col-md-4 col-lg-2">
+                                <label for="edit_campana_tope" class="form-label small fw-bold text-secondary mb-1">Tope (CLP):</label>
+                                <div class="input-group input-group-sm">
                                     <span class="input-group-text">$</span>
                                     <input type="number" name="tope_descuento_clp" id="edit_campana_tope" class="form-control" min="0" max="10000000">
                                 </div>
                             </div>
-                            <div class="col-md-4">
-                                <label for="edit_campana_limite" class="form-label small fw-bold text-secondary">Límite Máximo de Usos:</label>
-                                <input type="number" name="limite_usos" id="edit_campana_limite" class="form-control" min="0" max="100000">
+                            <div class="col-md-4 col-lg-2">
+                                <label for="edit_campana_limite" class="form-label small fw-bold text-secondary mb-1">Usos (0=ilimit.):</label>
+                                <input type="number" name="limite_usos" id="edit_campana_limite" class="form-control form-control-sm" min="0" max="100000">
+                            </div>
+                            <div class="col-md-4 col-lg-3">
+                                <label for="edit_campana_inicio" class="form-label small fw-bold text-secondary mb-1">Fecha Inicio:</label>
+                                <input type="date" name="fecha_inicio" id="edit_campana_inicio" class="form-control form-control-sm" required>
+                            </div>
+                            <div class="col-md-4 col-lg-3">
+                                <label for="edit_campana_fin" class="form-label small fw-bold text-secondary mb-1">Fecha Fin:</label>
+                                <input type="date" name="fecha_fin" id="edit_campana_fin" class="form-control form-control-sm" required>
                             </div>
                             <div class="col-md-4">
-                                <label for="edit_campana_inicio" class="form-label small fw-bold text-secondary">Fecha Inicio:</label>
-                                <input type="date" name="fecha_inicio" id="edit_campana_inicio" class="form-control" required>
-                            </div>
-                            <div class="col-md-4">
-                                <label for="edit_campana_fin" class="form-label small fw-bold text-secondary">Fecha Fin:</label>
-                                <input type="date" name="fecha_fin" id="edit_campana_fin" class="form-control" required>
-                            </div>
-                            <div class="col-md-6">
-                                <label for="edit_campana_categoria" class="form-label small fw-bold text-secondary">Categoría Aplicable (Opcional):</label>
-                                <select name="categoria_aplicable" id="edit_campana_categoria" class="form-select">
-                                    <option value="">-- Toda la carta gastronómica --</option>
+                                <label for="edit_campana_categoria" class="form-label small fw-bold text-secondary mb-1">Categoría (Opcional):</label>
+                                <select name="categoria_aplicable" id="edit_campana_categoria" class="form-select form-select-sm">
+                                    <option value="">-- Toda la carta --</option>
                                     {% for cat in categorias %}
                                     <option value="{{ cat.id }}">{{ cat.nombre }}</option>
                                     {% endfor %}
                                 </select>
                             </div>
-                            <div class="col-md-6">
-                                <label for="edit_campana_producto" class="form-label small fw-bold text-secondary">Producto Específico (Opcional):</label>
-                                <select name="producto_especifico" id="edit_campana_producto" class="form-select">
-                                    <option value="">-- Sin restringir a un solo producto --</option>
+                            <div class="col-md-4">
+                                <label for="edit_campana_producto" class="form-label small fw-bold text-secondary mb-1">Producto (Opcional):</label>
+                                <select name="producto_especifico" id="edit_campana_producto" class="form-select form-select-sm">
+                                    <option value="">-- Todos los productos --</option>
                                     {% for prod in todos_productos %}
-                                    <option value="{{ prod.id }}">{{ prod.nombre }} (${{ prod.precio_base|floatformat:0 }} CLP)</option>
+                                    <option value="{{ prod.id }}">{{ prod.nombre }} (${{ prod.precio_base|floatformat:0 }})</option>
                                     {% endfor %}
                                 </select>
                             </div>
-                            <div class="col-12">
-                                <label for="edit_campana_descripcion" class="form-label small fw-bold text-secondary">Descripción:</label>
-                                <textarea name="descripcion" id="edit_campana_descripcion" class="form-control" rows="2" maxlength="250"></textarea>
+                            <div class="col-md-4">
+                                <label for="edit_campana_descripcion" class="form-label small fw-bold text-secondary mb-1">Descripción:</label>
+                                <input type="text" name="descripcion" id="edit_campana_descripcion" class="form-control form-control-sm" maxlength="250">
                             </div>
                         </div>
-                        <div class="form-check form-switch mt-3">
+                        <div class="form-check form-switch mt-2">
                             <input class="form-check-input" type="checkbox" name="activa" id="edit_campana_activa">
-                            <label class="form-check-label fw-bold text-dark" for="edit_campana_activa">Campaña Activa en el Sistema</label>
+                            <label class="form-check-label small fw-bold text-dark" for="edit_campana_activa">Campaña Activa en el Sistema</label>
                         </div>
                     </div>
-                    <div class="modal-footer bg-light p-3 border-top">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
-                        <button type="submit" class="btn btn-dark rounded-pill px-4 fw-bold">Guardar Cambios</button>
+                    <div class="modal-footer bg-light py-2 px-3 border-top">
+                        <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn btn-dark rounded-pill px-4 fw-bold"><i class="bi bi-check-circle-fill me-1"></i>Guardar Cambios</button>
                     </div>
                 </form>
             </div>
@@ -847,6 +856,6 @@
     <script src="{% static 'js/global/anti_doble_envio.js' %}"></script>
     <script src="{% static 'js/global/seguridad_sesion.js' %}"></script>
     <!-- Script Modular de Promociones (AGENTS.md: Cero script inline) -->
-    <script src="{% static 'js/administrador/ofertas_temporada.js' %}?v=20261214-t3"></script>
+    <script src="{% static 'js/administrador/ofertas_temporada.js' %}?v=20261215-a2"></script>
 </body>
 </html>

@@ -77,11 +77,21 @@ document.addEventListener('DOMContentLoaded', function () {
         const segunda = select.value === 'SEGUNDA_UNIDAD';
         campos.precio_segunda_unidad.disabled = !segunda;
         campos.precio_segunda_unidad.required = segunda;
-        campos.precio_segunda_unidad.closest('label').classList.toggle('d-none', !segunda);
+        campos.precio_segunda_unidad.closest('.col-md-4, label').classList.toggle('d-none', !segunda);
         campos.descuento_porcentaje.disabled = segunda;
         campos.descuento_porcentaje.closest('.col-md-4').classList.toggle('d-none', segunda);
         campos.hora_inicio.required = campos.hora_fin.required = select.value === 'HAPPY_HOUR';
     }
+
+    document.querySelectorAll('[data-preset-dias]').forEach(btn => {
+        btn.addEventListener('click', function () {
+            const form = this.closest('form');
+            const inputDias = form?.elements?.dias_aplicables;
+            if (inputDias) {
+                inputDias.value = this.getAttribute('data-preset-dias') || 'TODOS';
+            }
+        });
+    });
 
     document.querySelectorAll('select[name="tipo_campana"]').forEach(select => {
         select.addEventListener('change', () => ajustarReglas(select));

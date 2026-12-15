@@ -87,12 +87,40 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    document.addEventListener('submit', function(e) {
+    document.addEventListener('submit', async function(e) {
         const formConfirm = e.target.closest('form[data-confirm-submit]');
         if (formConfirm) {
+            if (formConfirm.dataset.confirmado === '1') {
+                return;
+            }
+            e.preventDefault();
             const msg = formConfirm.getAttribute('data-confirm-submit') || '¿Confirmar acción?';
-            if (!window.confirm(msg)) {
-                e.preventDefault();
+            let confirmado = false;
+            if (typeof window.safariConfirm === 'function') {
+                confirmado = await window.safariConfirm({
+                    title: 'Confirmar acción',
+                    text: msg,
+                    danger: /eliminar|anular|borrar|deshacer/i.test(msg),
+                    confirmText: 'Sí, continuar',
+                    cancelText: 'Cancelar'
+                });
+            } else if (window.Swal && typeof window.Swal.fire === 'function') {
+                const res = await window.Swal.fire({
+                    icon: 'warning',
+                    title: 'Confirmar acción',
+                    text: msg,
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, continuar',
+                    cancelButtonText: 'Cancelar',
+                    reverseButtons: true
+                });
+                confirmado = Boolean(res && res.isConfirmed);
+            }
+            if (confirmado) {
+                formConfirm.dataset.confirmado = '1';
+                const btnSubmit = formConfirm.querySelector('button[type="submit"], input[type="submit"]');
+                if (btnSubmit) btnSubmit.disabled = true;
+                formConfirm.submit();
             }
         }
     });
