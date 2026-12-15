@@ -179,6 +179,15 @@ class OperacionJornadaCajaYAnulacionesTests(SafariDemoTestCase):
                     )
                 post_data = {'caja_id': caja_tmp.id, 'observaciones_cierre': f'Arqueo {estado_esp}'}
                 post_data.update(arqueo_post)
+                if idx == 0:
+                    # El salón demo empieza ocupado. La última caja debe seguir abierta hasta liberarlo.
+                    mesa_en_atencion = Mesa.objects.filter(punto_venta=self.pv_central, estado='HABILITADA').first()
+                    mesa_en_atencion.ocupar()
+                    self.client.post(reverse('cerrar_caja'), post_data)
+                    caja_tmp.refresh_from_db()
+                    self.assertEqual(caja_tmp.estado, 'ABIERTA')
+                    for mesa_ocupada in Mesa.objects.filter(punto_venta=self.pv_central, estado='OCUPADA'):
+                        mesa_ocupada.liberar()
                 resp = self.client.post(reverse('cerrar_caja'), post_data)
                 self.assertEqual(resp.status_code, 302)
                 caja_tmp.refresh_from_db()
@@ -511,7 +520,7 @@ class OperacionJornadaCajaYAnulacionesTests(SafariDemoTestCase):
         resp_r1 = self.client.post(
             reverse('mesero'),
             {
-                'accion': 'enviar_comanda',
+                'accion': 'enviar_comanda', 'venta_id': 0,
                 'mesa_id': mesa.id,
                 'items_json': json.dumps([{'id': prod_cocina.id, 'cantidad': 2, 'precio': 1}]),
             },
@@ -554,7 +563,7 @@ class OperacionJornadaCajaYAnulacionesTests(SafariDemoTestCase):
         resp_r2 = self.client.post(
             reverse('mesero') + f"?local_id={self.pv_central.id}",
             {
-                'accion': 'enviar_comanda',
+                'accion': 'enviar_comanda', 'venta_id': venta_abierta.pk,
                 'mesa_id': mesa.id,
                 'items_json': json.dumps([{'id': prod_barra.id, 'cantidad': 1}]),
             },
@@ -622,7 +631,7 @@ class OperacionJornadaCajaYAnulacionesTests(SafariDemoTestCase):
         self.client.force_login(self.mesero_user)
         self.client.post(
             reverse('mesero'),
-            {'accion': 'enviar_comanda', 'mesa_id': mesa_bloq.id, 'items_json': json.dumps([{'id': prod_cocina.id, 'cantidad': 1}])},
+            {'accion': 'enviar_comanda', 'venta_id': 0, 'mesa_id': mesa_bloq.id, 'items_json': json.dumps([{'id': prod_cocina.id, 'cantidad': 1}])},
         )
         mesa_libre = Mesa.objects.filter(punto_venta=self.pv_central, estado='HABILITADA').exclude(id=mesa_bloq.id).first()
 
@@ -933,7 +942,7 @@ class LocalesMesasReasignacionYOcupacionTests(SafariDemoTestCase):
         r_r3 = self.client.post(
             reverse('mesero'),
             {
-                'accion': 'enviar_comanda',
+                'accion': 'enviar_comanda', 'venta_id': venta1.pk,
                 'mesa_id': mesa2.id,
                 'items_json': json.dumps([{'id': prod_local.id, 'cantidad': 1}]),
             },
@@ -1034,7 +1043,7 @@ class LocalesMesasReasignacionYOcupacionTests(SafariDemoTestCase):
         # Enviar comanda en mesa ya ocupada manualmente conserva fecha_ocupacion y bloquea liberación con cuenta abierta
         self.client.post(
             reverse('mesero'),
-            {'accion': 'enviar_comanda', 'mesa_id': mesa_a.id, 'items_json': json.dumps([{'id': prod_cocina.id, 'cantidad': 1}])},
+            {'accion': 'enviar_comanda', 'venta_id': 0, 'mesa_id': mesa_a.id, 'items_json': json.dumps([{'id': prod_cocina.id, 'cantidad': 1}])},
         )
         mesa_a.refresh_from_db()
         self.assertEqual(mesa_a.fecha_ocupacion, t_25m)
@@ -1231,7 +1240,7 @@ class LocalesMesasReasignacionYOcupacionTests(SafariDemoTestCase):
         )
         resp_com_ok = self.client.post(
             reverse('mesero'),
-            {'accion': 'enviar_comanda', 'mesa_id': mesa.id, 'items_json': items_payload},
+            {'accion': 'enviar_comanda', 'venta_id': 0, 'mesa_id': mesa.id, 'items_json': items_payload},
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
         self.assertEqual(resp_com_ok.status_code, 200)

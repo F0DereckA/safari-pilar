@@ -2,6 +2,7 @@ import json
 import subprocess
 import time
 from decimal import Decimal
+from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -16,8 +17,9 @@ from django.utils import timezone
 
 from ventas.models import (
     AlertaTraslado, Caja, Categoria, ConfiguracionBeneficioTrabajador, ConsumoInterno,
-    DetallePedido, Menu, OfertaTemporada, Pedido, PerfilEmpleado, Producto,
-    ConsumoHuesped, ConvenioHuesped, Mesa, PrecioEspecial, RegistroPrecioEspecial, Ticket, Venta,
+    DetallePedido, Jornada, Menu, OfertaTemporada, Pedido, PerfilEmpleado, Producto,
+    ConsumoHuesped, ConvenioHuesped, Mesa, PrecioEspecial, PuntoImpresion, PuntoVenta,
+    RegistroPrecioEspecial, Ticket, Venta,
 )
 from ventas.security import hash_dato_sensible
 from ventas.test_suites.base import SafariIsolatedTestCase
@@ -228,7 +230,17 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
                 createElement() { return {}; },
                 getElementById(id) {
                     if (!elementos.has(id)) elementos.set(id, {
-                        addEventListener() {}, appendChild() {}, classList: { add() {}, remove() {} },
+                        addEventListener() {}, appendChild() {},
+                        classList: {
+                            names: new Set(),
+                            add(name) { this.names.add(name); },
+                            remove(name) { this.names.delete(name); },
+                            toggle(name, force = !this.names.has(name)) {
+                                if (force) this.add(name);
+                                else this.remove(name);
+                                return this.names.has(name);
+                            }
+                        },
                         textContent: id === 'productosPosData' ? JSON.stringify(data.catalogo) : ''
                     });
                     return elementos.get(id);
@@ -242,7 +254,8 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
                 cantidades[data.otro] = 1;
                 actualizarResumen();
                 ejecutarDespachoTicketBackend = async pedido => console.log(JSON.stringify({
-                    pedido, total: document.getElementById('totalActualDisplay').innerText
+                    pedido, total: document.getElementById('totalActualDisplay').innerText,
+                    reservaOculta: document.getElementById('avisoMesaReservadaPos').classList.names.has('d-none')
                 }));
                 procesarCobroPOS();
             `, ctx);
@@ -253,6 +266,7 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
         self.assertEqual(proceso.returncode, 0, proceso.stderr)
         resultado = json.loads(proceso.stdout)
         self.assertEqual(resultado['total'], '$7.000')
+        self.assertTrue(resultado['reservaOculta'])
         pedido = resultado['pedido']
         self.assertEqual(pedido['montoBonificado'], 6000)
         self.assertFalse(pedido['codigoConvenio'])
@@ -299,7 +313,7 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
         self.producto.precio_base = 5
         self.producto.save()
         def comanda(**item):
-            return self.client.post(reverse('mesero'), {'accion': 'enviar_comanda', 'mesa_id': mesa.pk,
+            return self.client.post(reverse('mesero'), {'accion': 'enviar_comanda', 'venta_id': 0, 'mesa_id': mesa.pk,
                 'items_json': json.dumps([{'id': self.producto.pk, 'cantidad': 3, **item}])}, HTTP_ACCEPT='application/json')
         rechazo = comanda(convenio_id=99999)
         self.assertEqual(rechazo.status_code, 400)
@@ -1072,7 +1086,7 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
 
         def fake_enviar(ticket, usuario=None):
             savepoints_durante_tcp.append(len(connection.savepoint_ids))
-            return True
+            return {'exito': True, 'ticket': ticket, 'modo': 'RED'}
 
         self.client.force_login(self.cajero_user)
         resp_get_ct = self.client.get(reverse('crear_ticket'))
@@ -1094,6 +1108,7 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
                 HTTP_X_REQUESTED_WITH='XMLHttpRequest',
             )
         self.assertEqual(resp_post_ct.status_code, 200)
+        self.assertNotIn('aviso_impresion', resp_post_ct.json())
         self.assertTrue(len(savepoints_durante_tcp) >= 1)
         self.assertTrue(all(sp == sp_base for sp in savepoints_durante_tcp))
 
@@ -1809,5 +1824,273 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
         self.assertIn(f'data-safari-local-id="{self.pv.id}"', html_pos_d)
         self.assertIn('safari_utils.js', html_pos_d)
 
+    def test_mesero_modo_app_movil_por_defecto_y_pestanas(self):
+        self.client.force_login(self.mesero_user)
+        resp = self.client.get(reverse('mesero'))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        for marcador in (
+            'safari-mesero-movil',
+            'data-mobile-tab="mesas"',
+            'id="meseroAppShell"',
+            'id="meseroMobileNav"',
+            'id="btnToggleVistaMovil"',
+            'data-mobile-tab-btn="mesas"',
+            'data-mobile-tab-btn="menu"',
+            'data-mobile-tab-btn="comanda"',
+            'id="mobileComandaBar"',
+        ):
+            self.assertIn(marcador, html)
 
+        base_dir = Path(settings.BASE_DIR)
+        css_txt = (base_dir / 'static' / 'css' / 'mesero' / 'mesero.css').read_text(encoding='utf-8')
+        js_txt = (base_dir / 'static' / 'js' / 'mesero' / 'mesero.js').read_text(encoding='utf-8')
+        self.assertIn('body.safari-mesero-movil .mesero-app-shell', css_txt)
+        self.assertIn('max-width: 390px', css_txt)
+        self.assertIn('844px', css_txt)
+        self.assertIn('inicializarModoVistaMesero', js_txt)
+        self.assertIn('cambiarTabMovil', js_txt)
+
+    def test_flujo_vida_real_meseros_concurrencia_capacidad_reserva_y_relevo(self):
+        from ventas.views import _firma_estado_bd
+
+        mesero2 = User.objects.create_user(username='mesero_real_2', password='MeseroReal#2026', first_name='Carlos', last_name='Rojas')
+        PerfilEmpleado.objects.create(usuario=mesero2, rol='MESERO', punto_venta_actual=self.pv, activo=True, debe_cambiar_clave=False)
+
+        mesa_2 = Mesa.objects.create(identificador='M-Chica-2', punto_venta=self.pv, capacidad=2, estado='HABILITADA')
+        mesa_6 = Mesa.objects.create(identificador='M-Grupo-6', punto_venta=self.pv, capacidad=6, estado='HABILITADA')
+        mesa_8 = Mesa.objects.create(identificador='M-Grande-8', punto_venta=self.pv, capacidad=8, estado='HABILITADA')
+        mesa_res = Mesa.objects.create(identificador='M-Reservada', punto_venta=self.pv, capacidad=4, estado='RESERVADA')
+
+        url_mesero = reverse('mesero')
+        hoy = timezone.localdate()
+
+        # 1. Mesero 1 intenta sentar 6 personas en mesa de 2 -> exige confirmación; en mesa de 6 -> asigna responsable y comensales
+        self.client.force_login(self.mesero_user)
+        r_cap_mal = self.client.post(
+            url_mesero,
+            {'accion': 'ocupar_mesa', 'mesa_id': mesa_2.id, 'comensales': '6'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_cap_mal.status_code, 400)
+        self.assertIn('capacidad para 2', r_cap_mal.json()['error'])
+
+        # 2. Mesa RESERVADA rechaza ocupación/comanda sin confirmación explícita
+        r_res_no = self.client.post(
+            url_mesero,
+            {'accion': 'ocupar_mesa', 'mesa_id': mesa_res.id, 'comensales': '4'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_res_no.status_code, 400)
+        self.assertIn('RESERVADA', r_res_no.json()['error'])
+
+        # 3. Mesero 1 abre Mesa 6 para 6 comensales y envía comanda
+        firma_antes = _firma_estado_bd(hoy, local_id=self.pv.id)
+        r_cmd1 = self.client.post(
+            url_mesero,
+            {
+                'accion': 'enviar_comanda', 'venta_id': 0,
+                'mesa_id': mesa_6.id,
+                'comensales': '6',
+                'items_json': json.dumps([{'id': self.producto.id, 'cantidad': 2}]),
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_cmd1.status_code, 200)
+        mesa_6.refresh_from_db()
+        self.assertEqual(mesa_6.estado, 'OCUPADA')
+        self.assertEqual(mesa_6.mesero_asignado_id, self.mesero_user.id)
+        self.assertEqual(mesa_6.comensales_actuales, 6)
+        self.assertNotEqual(firma_antes, _firma_estado_bd(hoy, local_id=self.pv.id))
+
+        # 4. Mesero 2 ve la mesa ocupada por Mesero 1 y su intervención directa sin confirmación es retenida (409)
+        self.client.force_login(mesero2)
+        html_m2 = self.client.get(url_mesero).content.decode('utf-8')
+        for marker in ('id="mesasSalonData"', 'id="btnToggleFiltroCapacidad"', 'id="btnTomarRelevoMesa"'):
+            self.assertIn(marker, html_m2)
+
+        r_ajena = self.client.post(
+            url_mesero,
+            {'accion': 'enviar_comanda', 'venta_id': r_cmd1.json()['venta_id'], 'mesa_id': mesa_6.id, 'items_json': json.dumps([{'id': self.producto.id, 'cantidad': 1}])},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_ajena.status_code, 409)
+        self.assertEqual(r_ajena.json().get('requiere_confirmacion'), 'otro_mesero')
+
+        # 5. Mesero 2 colabora con confirmación -> suma ronda preservando titularidad de Mesero 1
+        r_colab = self.client.post(
+            url_mesero,
+            {
+                'accion': 'enviar_comanda', 'venta_id': r_cmd1.json()['venta_id'],
+                'mesa_id': mesa_6.id,
+                'modo_atencion': 'colaborar',
+                'items_json': json.dumps([{'id': self.producto.id, 'cantidad': 1}]),
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_colab.status_code, 200)
+        mesa_6.refresh_from_db()
+        self.assertEqual(mesa_6.mesero_asignado_id, self.mesero_user.id)
+
+        # 6. Mesero 2 toma relevo formal -> cambia responsable y registra auditoría
+        firma_pre_relevo = _firma_estado_bd(hoy, local_id=self.pv.id)
+        r_relevo = self.client.post(
+            url_mesero,
+            {'accion': 'tomar_relevo_mesa', 'mesa_id': mesa_6.id},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_relevo.status_code, 200)
+        mesa_6.refresh_from_db()
+        self.assertEqual(mesa_6.mesero_asignado_id, mesero2.id)
+        self.assertNotEqual(firma_pre_relevo, _firma_estado_bd(hoy, local_id=self.pv.id))
+        self.assertTrue(AlertaTraslado.objects.filter(motivo__startswith='[RELEVO MESA]').exists())
+
+        # 7. Reasignar Mesa 6 (6 comensales): bloquea hacia RESERVADA o mesa chica (2 pers.); permite hacia mesa de 8 pers.
+        r_tras_res = self.client.post(
+            url_mesero,
+            {'accion': 'reasignar_mesa', 'mesa_origen_id': mesa_6.id, 'mesa_destino_id': mesa_res.id},
+            follow=True,
+        )
+        self.assertContains(r_tras_res, 'RESERVADA')
+
+        r_tras_chica = self.client.post(
+            url_mesero,
+            {'accion': 'reasignar_mesa', 'mesa_origen_id': mesa_6.id, 'mesa_destino_id': mesa_2.id},
+            follow=True,
+        )
+        self.assertContains(r_tras_chica, 'Capacidad insuficiente')
+
+        r_tras_ok = self.client.post(
+            url_mesero,
+            {'accion': 'reasignar_mesa', 'mesa_origen_id': mesa_6.id, 'mesa_destino_id': mesa_8.id, 'motivo': 'Más espacio'},
+            follow=True,
+        )
+        self.assertContains(r_tras_ok, 'Mesa reasignada exitosamente')
+        mesa_6.refresh_from_db()
+        mesa_8.refresh_from_db()
+        self.assertEqual(mesa_6.estado, 'HABILITADA')
+        self.assertIsNone(mesa_6.mesero_asignado_id)
+        self.assertEqual(mesa_6.comensales_actuales, 0)
+        self.assertEqual(mesa_8.estado, 'OCUPADA')
+        self.assertEqual(mesa_8.mesero_asignado_id, mesero2.id)
+        self.assertEqual(mesa_8.comensales_actuales, 6)
+
+        # 8. Cobrar cuenta completa limpia titularidad y comensales al liberar Mesa 8
+        r_cobro = self.client.post(
+            url_mesero,
+            {'accion': 'cerrar_cuenta_mesa', 'mesa_id': mesa_8.id, 'metodo_pago': 'EFECTIVO', 'porcentaje_propina': '0'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_cobro.status_code, 200)
+        mesa_8.refresh_from_db()
+        self.assertEqual(mesa_8.estado, 'HABILITADA')
+        self.assertIsNone(mesa_8.mesero_asignado_id)
+        self.assertEqual(mesa_8.comensales_actuales, 0)
+
+        # 9. Confirmación explícita en RESERVADA sí permite sentar al cliente de la reserva
+        r_res_ok = self.client.post(
+            url_mesero,
+            {'accion': 'ocupar_mesa', 'mesa_id': mesa_res.id, 'comensales': '4', 'confirmar_reserva': '1'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_res_ok.status_code, 200)
+        mesa_res.refresh_from_db()
+        self.assertEqual(mesa_res.estado, 'OCUPADA')
+        self.assertEqual(mesa_res.mesero_asignado_id, mesero2.id)
+
+        # 10. Marcadores JS de carrito por mesa y filtro de capacidad presentes
+        js_txt = (Path(settings.BASE_DIR) / 'static' / 'js' / 'mesero' / 'mesero.js').read_text(encoding='utf-8')
+        for js_sym in ('carritosPorMesa', 'aplicarFiltroCapacidadMesas', 'tomarRelevoMesa'):
+            self.assertIn(js_sym, js_txt)
+
+    def test_cierre_auditoria_tandas_multi_caja_jornada_kds_e_impresion(self):
+        from unittest.mock import patch
+        from ventas.utils import generar_reporte_estadistico_integral, reimprimir_ticket
+        from ventas.views import get_locales_data
+
+        # 1. Admin supervisando otro local (?local_id=) recibe es_admin=True y no es expulsado
+        pv2 = PuntoVenta.objects.create(nombre='Local Supervision 2', activo=True)
+        self.client.force_login(self.admin_user)
+        delta_admin = self.client.get(reverse('api_sincronizacion_estado'), {'zona': 'COCINA', 'local_id': pv2.id}).json()
+        self.assertTrue(delta_admin['ok'])
+        self.assertTrue(delta_admin['es_admin'])
+        self.assertEqual(delta_admin['perfil_local_id'], pv2.id)
+
+        # 2. Multi-caja: cerrar Caja 1 reasigna cuenta ABIERTA a Caja 2 y permite anularla sin deadlock
+        cajero2 = User.objects.create_user(username='cajero_multi_2', password='CajeroMulti#2026')
+        PerfilEmpleado.objects.create(usuario=cajero2, rol='CAJERO', punto_venta_actual=self.pv, activo=True, debe_cambiar_clave=False)
+        caja2 = Caja.objects.create(jornada=self.jornada, punto_venta=self.pv, cajero=cajero2, monto_apertura=Decimal('5000'), estado='ABIERTA')
+        mesa_multi = Mesa.objects.create(identificador='M-MultiCaja', punto_venta=self.pv, capacidad=4, estado='OCUPADA')
+        venta_ab = Venta.objects.create(
+            caja=self.caja, cajero=self.cajero_user, punto_venta=self.pv,
+            modalidad='MESA', mesa=mesa_multi, total=Decimal('5000'), estado='ABIERTA',
+        )
+        self.client.force_login(self.cajero_user)
+        self.client.post(reverse('cerrar_caja'), {'caja_id': self.caja.id, 'billetes_5000': '1'})
+        self.caja.refresh_from_db()
+        venta_ab.refresh_from_db()
+        self.assertEqual(self.caja.estado, 'CERRADA')
+        self.assertEqual(venta_ab.caja_id, caja2.id)
+        self.client.force_login(self.admin_user)
+        r_anul_ab = self.client.post(reverse('anular_venta', args=[venta_ab.id]), {'motivo_anulacion': 'Cliente se retiró'}, follow=True)
+        self.assertEqual(r_anul_ab.status_code, 200)
+        venta_ab.refresh_from_db()
+        self.assertEqual(venta_ab.estado, 'ANULADA')
+
+        # 3. Segunda jornada con traspaso pendiente no duplica caja_apertura en get_locales_data()
+        caja2.estado = 'CERRADA'
+        caja2.total_efectivo_declarado = Decimal('5000')
+        caja2.observaciones = '[TRASPASO_APLICADO] Traspaso a jornada 2'
+        caja2.save(update_fields=['estado', 'total_efectivo_declarado', 'observaciones'])
+        self.jornada.estado = 'CERRADA'
+        self.jornada.save(update_fields=['estado'])
+        jornada2 = Jornada.objects.create(usuario_apertura=self.admin_user, estado='ABIERTA')
+        Caja.objects.create(
+            nombre='Caja Turno 2', jornada=jornada2, punto_venta=self.pv,
+            cajero=cajero2, monto_apertura=Decimal('5000'), estado='ABIERTA',
+        )
+        datos_loc = get_locales_data(local_id_filtro=self.pv.id)[self.pv.id]
+        self.assertEqual(datos_loc['caja_apertura'], 55000)  # 50000 + 5000 (sin duplicar los 5000 traspasados)
+
+        # 4. reimprimir_ticket con fallo TCP no infla numero_reimpresiones ni corrompe contenido
+        tkt_fail = Ticket.objects.create(
+            pedido=self.pedido, venta=self.venta, codigo='TIK-FAIL-REIMP',
+            tipo_destino='COMPROBANTE', punto_venta=self.pv, contenido_impresion='ORIGINAL',
+        )
+        PuntoImpresion.objects.update_or_create(
+            punto_venta=self.pv, tipo_destino='COMPROBANTE',
+            defaults={'nombre': 'Imp Test Fail', 'direccion_ip': '192.0.2.99', 'puerto': 9100, 'tipo_conexion': 'RED', 'activo': True},
+        )
+        with patch('socket.socket') as mock_sock:
+            mock_sock.return_value.connect.side_effect = OSError('Impresora caída')
+            tkt_res = reimprimir_ticket(tkt_fail, usuario_solicitante=self.admin_user)
+        self.assertEqual(tkt_res.estado_impresion, 'FALLO')
+        tkt_fail.refresh_from_db()
+        self.assertEqual(tkt_fail.numero_reimpresiones, 0)
+        self.assertEqual(tkt_fail.contenido_impresion, 'ORIGINAL')
+
+        # 5. Limite por ticket en 2X1, KDS ISO/count y filtro inválido en dashboard
+        prod_2x1 = Producto.objects.create(
+            nombre='Bebida 2x1 Limitada', categoria=self.producto.categoria, precio_base=Decimal('2000'),
+            en_oferta=True, tipo_oferta='2X1', limite_oferta_por_ticket=1, activo=True,
+        )
+        tot_2x1, _, _ = prod_2x1.calcular_total_promocion(4)
+        self.assertEqual(tot_2x1, Decimal('6000'))  # 1 pack 2x1 ($2000) + 2 unidades a precio base ($4000)
+
+        rep_inv = generar_reporte_estadistico_integral(punto_venta=999999)
+        self.assertEqual(rep_inv['ventas']['cantidad_ventas'], 0)
+        self.assertEqual(rep_inv['ventas']['total_recaudado'], 0)
+
+        self.pedido.estado = 'ENTREGADO'
+        self.pedido.estado_cocina = 'ENTREGADO'
+        self.pedido.save(update_fields=['estado', 'estado_cocina'])
+        cocinero_u = User.objects.create_user(username='cocinero_audit_1', password='CocineroAudit#2026')
+        PerfilEmpleado.objects.create(
+            usuario=cocinero_u, rol='COCINERO', punto_venta_actual=self.pv,
+            activo=True, debe_cambiar_clave=False,
+        )
+        self.client.force_login(cocinero_u)
+        html_coc = self.client.get(reverse('cocina')).content.decode('utf-8')
+        self.assertIn('data-servidor-iso="20', html_coc)
+        self.assertIn('Últimos Pedidos Despachados Hoy (1)', html_coc)
 

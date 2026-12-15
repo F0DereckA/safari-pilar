@@ -16,7 +16,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
     
     <!-- Estilos Externos Modulares -->
-    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
+    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261214-t3">
     
     <link rel="stylesheet" href="{% static 'css/kds/cocina.css' %}?v=20261201">
 </head>
@@ -101,6 +101,10 @@
         </div>
         {% endif %}
 
+        <!-- Avisos no bloqueantes en vivo (sesión / red / anulaciones externas) -->
+        <div id="kdsEstadoBanner" class="d-none mb-3" role="status" aria-live="polite"></div>
+        <div id="kdsAnulacionesBanner" class="d-none mb-3" role="status" aria-live="polite"></div>
+
         <!-- Barra de Estado de la Cola en Cocina -->
         <div class="row g-2 mb-3 align-items-center kds-kpi-strip">
             <div class="col-6 col-md-3">
@@ -150,28 +154,28 @@
         </div>
 
         
-        <div id="contenedorKdsComandas">
+        <div id="contenedorKdsComandas" data-anulados="{{ anulados_ids|join:',' }}" data-servidor-iso="{{ ahora_iso|default:'' }}">
         <!-- Grilla de Comandas Activas (KDS Cards - Diseño Ergonómico Oficial) -->
         {% if pedidos %}
         <div class="kds-grid-container">
             {% for p in pedidos %}
-            <div class="kds-card {% if p.estado == 'PENDIENTE' %}estado-pendiente{% elif p.estado == 'EN_PREPARACION' %}estado-preparacion{% else %}estado-listo{% endif %} {% if p.es_demorado and p.estado != 'LISTO' %}demorado{% endif %}">
+            <div class="kds-card {% if p.estado == 'PENDIENTE' %}estado-pendiente{% elif p.estado == 'EN_PREPARACION' %}estado-preparacion{% else %}estado-listo{% endif %} {% if p.es_demorado and p.estado != 'LISTO' %}demorado{% endif %}" data-pedido-id="{{ p.id }}" data-codigo-ticket="{{ p.codigo_ticket }}" data-estado="{{ p.estado }}" data-creado-iso="{{ p.creado_iso|default:'' }}" data-minutos-base="{{ p.minutos_transcurridos }}" data-mesa="{{ p.mesa }}">
                 
                 <!-- Header de Comanda (Estilo Oficial Imagen 3) -->
                 <div class="kds-card-header {% if p.estado == 'LISTO' %}header-listo{% elif p.estado == 'EN_PREPARACION' %}header-preparacion{% else %}header-pendiente{% endif %}">
                     <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-2">
-                        <div class="d-flex align-items-center gap-2">
+                        <div class="d-flex align-items-center flex-wrap gap-2">
                             <span class="badge-comanda-id">#{{ p.codigo_ticket }}</span>
                             <span class="badge-modalidad {% if p.es_mesa %}modalidad-salon{% else %}modalidad-mostrador{% endif %}">
                                 {% if p.es_mesa %}Salón{% else %}Mostrador{% endif %}
                             </span>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="badge-tiempo {% if p.minutos_transcurridos < 5 %}badge-tiempo-normal{% elif p.minutos_transcurridos < 15 %}badge-tiempo-medio{% else %}badge-tiempo-urgente{% endif %}">
-                                <i class="bi bi-clock me-1"></i>{{ p.minutos_transcurridos }} min
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <span class="badge-tiempo {% if p.minutos_transcurridos < 5 %}badge-tiempo-normal{% elif p.minutos_transcurridos < 15 %}badge-tiempo-medio{% else %}badge-tiempo-urgente{% endif %}" data-kds-tiempo-badge="1">
+                                <i class="bi bi-clock me-1" aria-hidden="true"></i><span data-kds-tiempo-texto="1">{{ p.minutos_transcurridos }} min</span>
                             </span>
                             {% if p.minutos_transcurridos >= 45 %}
-                            <span class="badge bg-danger text-white fw-bold"><i class="bi bi-exclamation-triangle-fill me-1"></i>REZAGADO</span>
+                            <span class="badge bg-danger text-white fw-bold" data-kds-rezagado-badge="1"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>REZAGADO</span>
                             {% endif %}
                             <span class="badge-estado-comanda {% if p.estado == 'PENDIENTE' %}badge-estado-pendiente{% elif p.estado == 'EN_PREPARACION' %}badge-estado-preparacion{% else %}badge-estado-listo{% endif %}">
                                 {% if p.estado == 'LISTO' %}LISTO PARA ENTREGA{% elif p.estado == 'EN_PREPARACION' %}EN PREPARACIÓN{% else %}PENDIENTE{% endif %}
@@ -212,13 +216,6 @@
                         </div>
                         {% endfor %}
                     </div>
-
-                    {% if p.observaciones %}
-                    <div class="kds-nota-referencia">
-                        <i class="bi bi-chat-left-dots-fill text-warning-emphasis me-1" aria-hidden="true"></i>
-                        <span><strong>Referencia:</strong> {{ p.observaciones }}</span>
-                    </div>
-                    {% endif %}
                 </div>
 
                 <!-- Footer: Botones de Acción KDS Táctil -->
@@ -280,13 +277,13 @@
         <div class="mt-4">
             <div class="d-flex align-items-center justify-content-between mb-2">
                 <span class="text-muted fw-bold small text-uppercase">
-                    <i class="bi bi-clock-history me-1"></i> Últimos Pedidos Despachados Hoy ({{ ultimos_entregados.count }})
+                    <i class="bi bi-clock-history me-1"></i> Últimos Pedidos Despachados Hoy ({{ ultimos_entregados|length }})
                 </span>
             </div>
             <div class="row g-2">
                 {% for u in ultimos_entregados %}
                 <div class="col-sm-6 col-md-4 col-xl-2">
-                    <div class="p-2 bg-white rounded-3 border text-muted small shadow-xs">
+                    <div class="p-2 bg-white rounded-3 border text-muted small shadow-xs" data-entregado-pedido-id="{{ u.id }}">
                         <div class="d-flex justify-content-between">
                             <strong class="text-dark font-monospace">#COM-{{ u.id|stringformat:"04d" }}</strong>
                             <span class="badge bg-secondary-subtle text-dark">Entregado</span>
@@ -320,14 +317,14 @@
                         </p>
                         <div class="list-group list-group-flush">
                             {% for prod in catalogo_stock %}
-                            <div class="list-group-item d-flex justify-content-between align-items-center py-2 px-3 border rounded-3 mb-2 bg-light">
-                                <div>
-                                    <span class="badge bg-secondary-subtle text-dark me-2">{{ prod.categoria.nombre }}</span>
+                            <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 px-3 border rounded-3 mb-2 bg-light">
+                                <div class="flex-grow-1 mw-100 text-break">
+                                    <span class="badge bg-secondary-subtle text-dark me-2 text-wrap text-start">{{ prod.categoria.nombre }}</span>
                                     <strong class="text-dark">{{ prod.nombre }}</strong>
                                     <div class="small text-muted">${{ prod.precio_base|floatformat:0 }} CLP</div>
                                 </div>
-                                <div>
-                                    <button type="button" class="btn btn-sm {% if prod.activo %}btn-success{% else %}btn-danger{% endif %} fw-bold px-3 py-1 rounded-pill" data-stock-toggle-id="{{ prod.id }}">
+                                <div class="ms-auto flex-shrink-0 mw-100">
+                                    <button type="button" class="btn btn-sm {% if prod.activo %}btn-success{% else %}btn-danger{% endif %} fw-bold px-3 py-1 rounded-pill mw-100" data-stock-toggle-id="{{ prod.id }}">
                                         <i class="bi {% if prod.activo %}bi-check-circle{% else %}bi-slash-circle{% endif %} me-1"></i>
                                         {% if prod.activo %}Disponible{% else %}Agotado en Cocina{% endif %}
                                     </button>
@@ -365,11 +362,11 @@
     <script src="{% static 'js/global/seguridad_sesion.js' %}"></script>
     <script src="{% static 'js/global/toasts.js' %}?v=4.0"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-    <script src="{% static 'js/global/safari_sync.js' %}?v=20261201-r7"></script>
-    <script src="{% static 'js/global/safari_audio_alerts.js' %}?v=20261201-r7"></script>
+    <script src="{% static 'js/global/safari_sync.js' %}?v=20261214-t3"></script>
+    <script src="{% static 'js/global/safari_audio_alerts.js' %}?v=20261214-t3"></script>
 
     <script src="{% static 'js/global/safari_utils.js' %}?v=1.0"></script>
-    <script src="{% static 'js/kds/cocina.js' %}?v=20261201"></script>
+    <script src="{% static 'js/kds/cocina.js' %}?v=20261215-h1"></script>
     {% include 'ventas/acceso/include_cookie_banner.html' %}
 </body>
 </html>

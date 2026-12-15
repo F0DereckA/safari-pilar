@@ -15,7 +15,7 @@ from django.urls import reverse
 from django.http import FileResponse, JsonResponse, HttpResponse, HttpResponseNotAllowed
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.contrib import messages
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import Sum, Count, Max, Q, Prefetch
 
 from django.utils import timezone
@@ -65,11 +65,14 @@ from .utils import (
 
     validar_disponibilidad_producto, validar_modalidad_operativa,
     distribuir_consumo_por_linea, operar_mesa,
+    _parsear_comensales_seguro, _validar_confirmacion_mesa_ajena,
     _parsear_decimal_finito, _parsear_monto_propina_seguro, _validar_jornada_y_caja_abierta_local,
 
     calcular_redondeo_ley_20956, emitir_tickets_comanda, emitir_comprobante_venta,
 
     despachar_impresiones_tickets, reimprimir_ticket, reintentar_despacho_impresion,
+    actualizar_mesa_impresion,
+    linea_moneda_fisica, cuenta_moneda_fisica,
 
     registrar_consumo_interno, liquidar_consumos_por_planilla,
 
@@ -84,6 +87,35 @@ from .utils import (
 
 
 
+def _despachar_y_responder(request, tickets, respuesta):
+    """La operación ya se confirmó. Si falta papel, se reintenta solo el ticket."""
+    resultados = despachar_impresiones_tickets(tickets, usuario_emisor=request.user)
+    fallos = [r['ticket'].codigo for r in resultados if not r['exito']]
+    if fallos:
+        aviso = f"Falló la impresión de {', '.join(fallos)}. Reintenta solo la impresión, sin repetir la operación."
+        if isinstance(respuesta, dict):
+            respuesta['aviso_impresion'] = aviso
+        else:
+            messages.warning(request, aviso)
+    return JsonResponse(respuesta) if isinstance(respuesta, dict) else respuesta
+
+
+def _error_impresion(request, ticket, error, status):
+    if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', ''):
+        return JsonResponse({'ok': False, 'error': error, 'mensaje': error, 'ticket_id': ticket.pk}, status=status)
+    messages.error(request, error)
+    return redirect('ver_imprimir_ticket_digital', ticket_id=ticket.pk)
+
+
+def _parsear_id_positivo(raw_val):
+    """Valida un entero ASCII positivo acotado para IDs de base de datos."""
+    s = str(raw_val or '').strip()
+    if not s or not s.isascii() or not s.isdigit() or len(s) > 18:
+        return None
+    val = int(s)
+    return val if 0 < val < 2**63 else None
+
+
 def _responder_operacion_mesa(request, accion, mesa_id, local, destino, caja=None, desde_caja=False):
     ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
     try:
@@ -94,12 +126,17 @@ def _responder_operacion_mesa(request, accion, mesa_id, local, destino, caja=Non
             return JsonResponse({'ok': False, 'error': error, 'mensaje': error}, status=400)
         messages.error(request, error)
         return redirect(destino)
-    if ticket:
-        despachar_impresiones_tickets([ticket], usuario_emisor=request.user)
     if ajax:
-        return JsonResponse({'ok': True, **datos})
-    messages.success(request, datos['mensaje'])
-    return redirect(destino)
+        respuesta = {'ok': True, **datos}
+    else:
+        messages.success(request, datos['mensaje'])
+        respuesta = redirect(destino)
+    return _despachar_y_responder(request, [ticket] if ticket else [], respuesta)
+
+
+def _pedido_de_ocupacion_anterior():
+    # Una mesa puede volver a ocuparse mientras cocina termina un pedido ya cobrado.
+    return Q(venta__estado='PAGADA', creado_en__lt=models.F('venta__mesa__fecha_ocupacion'))
 
 
 def _estaciones_listas(pedido):
@@ -176,7 +213,7 @@ def get_locales_data(local_id_filtro=None):
         )
         .order_by('-fecha_hora')
     )
-    cajas_qs = Caja.objects.filter(jornada__fecha=hoy).select_related('cajero')
+    cajas_qs = Caja.objects.filter(jornada__fecha=hoy).select_related('cajero').order_by('fecha_hora_apertura', 'id')
     perfiles_qs = PerfilEmpleado.objects.filter(punto_venta_actual__isnull=False, activo=True).select_related('usuario')
     if local_id_filtro is not None:
         ventas_qs = ventas_qs.filter(punto_venta_id=local_id_filtro)
@@ -206,7 +243,16 @@ def get_locales_data(local_id_filtro=None):
     for pv in locales_bd:
         real_ventas_hoy = ventas_por_local.get(pv.id, [])
         cajas_hoy = cajas_por_local_list.get(pv.id, [])
-        caja_apertura = sum(int(c.monto_apertura or 0) for c in cajas_hoy)
+        cajeros_multi_jornada = {}
+        for c in cajas_hoy:
+            cajeros_multi_jornada.setdefault(c.cajero_id, set()).add(c.jornada_id)
+        traspasado_mismo_dia = sum(
+            int(c.total_efectivo_declarado or 0)
+            for c in cajas_hoy
+            if '[TRASPASO_APLICADO]' in (c.observaciones or '')
+            and len(cajeros_multi_jornada.get(c.cajero_id, ())) > 1
+        )
+        caja_apertura = max(0, sum(int(c.monto_apertura or 0) for c in cajas_hoy) - traspasado_mismo_dia)
         cajas_por_local[pv.id] = {c.cajero_id: c for c in cajas_hoy}
 
         real_tickets = []
@@ -538,8 +584,8 @@ def requiere_rol(roles_permitidos):
                 ruta_nombre = getattr(getattr(request, 'resolver_match', None), 'url_name', '') or ''
                 path_low = (request.path or '').lower().rstrip('/')
                 permitida_bloqueado = (
-                    ruta_nombre in ('api_desbloquear_pin_pos', 'api_sincronizacion_estado')
-                    or path_low in ('/api/vendedor/desbloquear-pin', '/api/sincronizacion/estado')
+                    ruta_nombre == 'api_desbloquear_pin_pos'
+                    or path_low == '/api/vendedor/desbloquear-pin'
                     or ((ruta_nombre in ('vendedor', 'administrador_pos') or path_low == '/vendedor') and request.method == 'GET')
                 )
                 if not permitida_bloqueado:
@@ -1513,308 +1559,224 @@ def _monitor_pos(request):
 
 
 
+    pos_bloqueado = bool(request.session.get('_safari_pos_bloqueado'))
+    inicio_hoy, fin_hoy = _rango_dia(hoy)
+
     resumen_caja = None
-
-    if caja_activa:
-
-        from ventas.utils import calcular_resumen_caja
-
-        resumen_caja = calcular_resumen_caja(caja_activa)
-
-
-
     ventas_recientes = []
-
-    if caja_activa:
-
-        ventas_recientes = Venta.objects.filter(caja=caja_activa).select_related('mesa').prefetch_related('tickets_asociados').order_by('-fecha_hora')[:10]
-
-    elif local_operativo:
-
-        ventas_recientes = Venta.objects.filter(punto_venta=local_operativo).select_related('mesa').prefetch_related('tickets_asociados').order_by('-fecha_hora')[:10]
-
-
-
-    for reciente in ventas_recientes:
-        reciente.ticket_preferido = _ticket_preferido(reciente)
-        reciente.desglose = desglose_venta(reciente)
-
-    # Consultar Pedidos reales del día en el local para el Monitor en Vivo del Cajero
-
     pedidos_cajero_data = []
-
     kpi_en_desarrollo = 0
-
     kpi_cocina = 0
-
     kpi_barra = 0
-
     kpi_listos = 0
-
-
-
-    if local_operativo:
-
-        inicio_hoy, fin_hoy = _rango_dia(hoy)
-
-        pedidos_hoy = Pedido.objects.filter(
-
-            venta__punto_venta=local_operativo,
-
-            creado_en__gte=inicio_hoy,
-
-            creado_en__lt=fin_hoy
-
-        ).exclude(estado='CANCELADO').exclude(
-
-            venta__estado__in=['ANULADA', 'CANCELADA']
-
-        ).exclude(
-
-            venta__caja__jornada__estado='CERRADA'
-
-        ).select_related(
-
-            'venta__mesa', 'venta__cajero', 'venta__caja'
-
-        ).prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria'))).order_by('-creado_en')
-
-
-
-        for ped in pedidos_hoy:
-
-            tiene_cocina = False
-
-            tiene_barra = False
-
-            items_serializados = []
-
-
-
-            for det in ped.detalles.all():
-
-                dest = det.producto.get_destino_operativo()
-
-                if dest == 'BARRA':
-
-                    tiene_barra = True
-
-                    cat_slug = 'cafeteria'
-
-                else:
-
-                    tiene_cocina = True
-
-                    cat_slug = 'cocinar'
-
-
-
-                precio_unit = int(det.producto.precio_actual)
-
-                items_serializados.append({
-
-                    'nombre': det.producto.nombre,
-
-                    'cant': det.cantidad,
-
-                    'cat': cat_slug,
-
-                    'destino': dest,
-
-                    'precio': precio_unit,
-
-                    'nota': det.observaciones or '',
-
-                })
-
-
-
-            if not tiene_cocina and not tiene_barra:
-
-                tiene_cocina = True
-
-
-
-            tiene_listo_parcial = (
-                ped.estado not in ('LISTO', 'ENTREGADO')
-                and (
-                    (tiene_cocina and ped.estado_cocina == 'LISTO')
-                    or (tiene_barra and ped.estado_barra == 'LISTO')
-                )
-            )
-
-            if ped.estado == 'ENTREGADO':
-                estado_ui = 'entregado'
-            elif ped.estado == 'LISTO':
-                estado_ui = 'listo'
-                kpi_listos += 1
-                kpi_en_desarrollo += 1
-            else:
-                kpi_en_desarrollo += 1
-                if tiene_listo_parcial:
-                    kpi_listos += 1
-                if tiene_cocina:
-                    kpi_cocina += 1
-                if tiene_barra:
-                    kpi_barra += 1
-                estado_ui = 'cocina' if tiene_cocina else 'barra'
-
-            if tiene_cocina and tiene_barra:
-                destino_txt = 'Cocina & Barra'
-            elif tiene_cocina:
-                destino_txt = 'Cocina Caliente'
-            else:
-                destino_txt = 'Barra & Cafetería'
-
-            if ped.venta.mesa:
-                ident = ped.venta.mesa.identificador
-                tipo_entrega = ident if 'mesa' in ident.lower() else f"Mesa {ident}"
-            else:
-                tipo_entrega = "Mostrador / Para Llevar"
-
-            pedidos_cajero_data.append({
-                'pedido_id': ped.id,
-                'id': f"COM-{ped.id:04d}",
-                'venta_id': ped.venta_id,
-                'hora': timezone.localtime(ped.creado_en).strftime('%H:%M'),
-                'tipoEntrega': tipo_entrega,
-                'esMesa': bool(ped.venta.mesa),
-                'items': items_serializados,
-                'total': int(ped.venta.total),
-                'ventaEstado': ped.venta.estado,
-                'estado': estado_ui,
-                'estadoBd': ped.estado,
-                'estadoCocina': ped.estado_cocina,
-                'estadoBarra': ped.estado_barra,
-                'tieneListoParcial': tiene_listo_parcial,
-                'estadoDisplay': ped.get_estado_display(),
-                'tieneCocina': tiene_cocina,
-                'tieneBarra': tiene_barra,
-                'destino': destino_txt,
-                'cajero': ped.venta.cajero.get_full_name() or ped.venta.cajero.username,
-                'observacion': ped.observaciones or '',
-            })
-
-
-
-    # Estado en vivo de las mesas del salón para coordinación Cajero <-> Mesero
-
     mesas_salon_info = []
-
     mesas_libres_count = 0
-
     mesas_ocupadas_count = 0
 
-    if local_operativo:
+    if not pos_bloqueado:
+        if caja_activa:
+            from ventas.utils import calcular_resumen_caja
+            resumen_caja = calcular_resumen_caja(caja_activa)
 
-        mesas_qs = Mesa.objects.filter(punto_venta=local_operativo).order_by('id')
+        if caja_activa:
+            ventas_recientes = Venta.objects.filter(caja=caja_activa).select_related('mesa').prefetch_related('tickets_asociados').order_by('-fecha_hora')[:10]
+        elif local_operativo:
+            ventas_recientes = Venta.objects.filter(
+                punto_venta=local_operativo,
+                fecha_hora__gte=inicio_hoy,
+                fecha_hora__lt=fin_hoy,
+            ).select_related('mesa').prefetch_related('tickets_asociados').order_by('-fecha_hora')[:10]
 
-        ventas_abiertas_map = {
+        for reciente in ventas_recientes:
+            reciente.ticket_preferido = _ticket_preferido(reciente)
+            reciente.desglose = desglose_venta(reciente)
 
-            va.mesa_id: va
+        # Consultar Pedidos reales del día en el local para el Monitor en Vivo del Cajero
+        if local_operativo:
+            pedidos_hoy = Pedido.objects.filter(
+                venta__punto_venta=local_operativo,
+                creado_en__gte=inicio_hoy,
+                creado_en__lt=fin_hoy
+            ).exclude(estado='CANCELADO').exclude(
+                venta__estado__in=['ANULADA', 'CANCELADA']
+            ).exclude(
+                venta__caja__jornada__estado='CERRADA'
+            ).select_related(
+                'venta__mesa', 'venta__cajero', 'venta__caja'
+            ).prefetch_related(
+                Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria')),
+                Prefetch('venta__detalles', queryset=DetalleVenta.objects.order_by('-id')),
+            ).order_by('-creado_en', '-pk')
 
-            for va in Venta.objects.filter(punto_venta=local_operativo, estado='ABIERTA', mesa__isnull=False)
+            dv_cache = {}
+            for ped in pedidos_hoy:
+                if ped.venta_id and ped.venta_id not in dv_cache:
+                    por_clave = {}
+                    por_prod = {}
+                    for dv in ped.venta.detalles.all():
+                        por_clave.setdefault((dv.producto_id, dv.cantidad), []).append((dv.precio_aplicado, dv.subtotal))
+                        por_prod.setdefault(dv.producto_id, []).append(dv.precio_aplicado)
+                    dv_cache[ped.venta_id] = (por_clave, por_prod)
 
-        }
+                por_clave, por_prod = dv_cache.get(ped.venta_id, ({}, {}))
+                tiene_cocina = False
+                tiene_barra = False
+                items_serializados = []
 
-        pedidos_activos_por_mesa = {}
+                for det in ped.detalles.all():
+                    dest = det.producto.get_destino_operativo()
+                    if dest == 'BARRA':
+                        tiene_barra = True
+                        cat_slug = 'cafeteria'
+                    else:
+                        tiene_cocina = True
+                        cat_slug = 'cocinar'
 
-        for p_act in Pedido.objects.filter(
+                    precio_det = getattr(det, 'precio_aplicado', None)
+                    subtotal_det = getattr(det, 'subtotal', None)
+                    if precio_det is None:
+                        lista_clave = por_clave.get((det.producto_id, det.cantidad))
+                        if lista_clave:
+                            precio_det, subtotal_det = lista_clave.pop(0)
+                        else:
+                            lista_prod = por_prod.get(det.producto_id)
+                            precio_det = lista_prod.pop(0) if lista_prod else det.producto.precio_actual
+                    precio_dec = Decimal(str(precio_det))
+                    precio_unit = int(precio_dec.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+                    subtotal_dec = Decimal(str(subtotal_det)) if subtotal_det is not None else (precio_dec * det.cantidad)
+                    subtotal_linea = int(subtotal_dec.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
-            venta__punto_venta=local_operativo,
+                    items_serializados.append({
+                        'nombre': det.producto.nombre,
+                        'cant': det.cantidad,
+                        'cat': cat_slug,
+                        'destino': dest,
+                        'precio': precio_unit,
+                        'subtotal': subtotal_linea,
+                        'nota': det.observaciones or '',
+                    })
 
-            venta__mesa__isnull=False,
+                if not tiene_cocina and not tiene_barra:
+                    tiene_cocina = True
 
-            creado_en__gte=inicio_hoy,
+                tiene_listo_parcial = (
+                    ped.estado not in ('LISTO', 'ENTREGADO')
+                    and (
+                        (tiene_cocina and ped.estado_cocina == 'LISTO')
+                        or (tiene_barra and ped.estado_barra == 'LISTO')
+                    )
+                )
 
-            creado_en__lt=fin_hoy,
+                if ped.estado == 'ENTREGADO':
+                    estado_ui = 'entregado'
+                elif ped.estado == 'LISTO':
+                    estado_ui = 'listo'
+                    kpi_listos += 1
+                    kpi_en_desarrollo += 1
+                else:
+                    kpi_en_desarrollo += 1
+                    if tiene_listo_parcial:
+                        kpi_listos += 1
+                    if tiene_cocina:
+                        kpi_cocina += 1
+                    if tiene_barra:
+                        kpi_barra += 1
+                    estado_ui = 'cocina' if tiene_cocina else 'barra'
 
-            estado__in=['PENDIENTE', 'EN_PREPARACION', 'LISTO']
+                if tiene_cocina and tiene_barra:
+                    destino_txt = 'Cocina & Barra'
+                elif tiene_cocina:
+                    destino_txt = 'Cocina Caliente'
+                else:
+                    destino_txt = 'Barra & Cafetería'
 
-        ).select_related('venta'):
+                if ped.venta.mesa:
+                    ident = ped.venta.mesa.identificador
+                    tipo_entrega = ident if 'mesa' in ident.lower() else f"Mesa {ident}"
+                else:
+                    tipo_entrega = "Mostrador / Para Llevar"
 
-            m_id = p_act.venta.mesa_id
+                pedidos_cajero_data.append({
+                    'pedido_id': ped.id,
+                    'id': f"COM-{ped.id:04d}",
+                    'venta_id': ped.venta_id,
+                    'hora': timezone.localtime(ped.creado_en).strftime('%H:%M'),
+                    'tipoEntrega': tipo_entrega,
+                    'esMesa': bool(ped.venta.mesa),
+                    'items': items_serializados,
+                    'total': int(ped.venta.total),
+                    'ventaEstado': ped.venta.estado,
+                    'estado': estado_ui,
+                    'estadoBd': ped.estado,
+                    'estadoCocina': ped.estado_cocina,
+                    'estadoBarra': ped.estado_barra,
+                    'tieneListoParcial': tiene_listo_parcial,
+                    'estadoDisplay': ped.get_estado_display(),
+                    'tieneCocina': tiene_cocina,
+                    'tieneBarra': tiene_barra,
+                    'destino': destino_txt,
+                    'cajero': ped.venta.cajero.get_full_name() or ped.venta.cajero.username,
+                    'observacion': ped.observaciones or '',
+                })
 
-            pedidos_activos_por_mesa[m_id] = pedidos_activos_por_mesa.get(m_id, 0) + 1
+            # Estado en vivo de las mesas del salón para coordinación Cajero <-> Mesero
+            mesas_qs = Mesa.objects.filter(punto_venta=local_operativo).order_by('id')
+            ventas_abiertas_map = {
+                va.mesa_id: va
+                for va in Venta.objects.filter(punto_venta=local_operativo, estado='ABIERTA', mesa__isnull=False).prefetch_related('detalles')
+            }
+            pedidos_activos_por_mesa = {}
+            for p_act in Pedido.objects.filter(
+                venta__punto_venta=local_operativo,
+                venta__mesa__isnull=False,
+                creado_en__gte=inicio_hoy,
+                creado_en__lt=fin_hoy,
+                estado__in=['PENDIENTE', 'EN_PREPARACION', 'LISTO']
+            ).select_related('venta'):
+                m_id = p_act.venta.mesa_id
+                pedidos_activos_por_mesa[m_id] = pedidos_activos_por_mesa.get(m_id, 0) + 1
 
-
-
-        for m in mesas_qs:
-
-            if m.estado == 'HABILITADA':
-
-                mesas_libres_count += 1
-
-            elif m.estado == 'OCUPADA':
-
-                mesas_ocupadas_count += 1
-
-            va = ventas_abiertas_map.get(m.id)
-
-            mesas_salon_info.append({
-
-                'id': m.id,
-
-                'identificador': m.identificador,
-
-                'capacidad': m.capacidad,
-
-                'estado': m.estado,
-
-                'tiene_deuda_abierta': bool(va),
-
-                'total_abierto': int(va.total) if va else 0,
-
-                'venta_abierta_id': va.id if va else None,
-
-                'pedidos_activos': pedidos_activos_por_mesa.get(m.id, 0),
-
-            })
-
-
+            for m in mesas_qs:
+                if m.estado == 'HABILITADA':
+                    mesas_libres_count += 1
+                elif m.estado == 'OCUPADA':
+                    mesas_ocupadas_count += 1
+                va = ventas_abiertas_map.get(m.id)
+                mesas_salon_info.append({
+                    'id': m.id,
+                    'identificador': m.identificador,
+                    'capacidad': m.capacidad,
+                    'estado': m.estado,
+                    'tiene_deuda_abierta': bool(va),
+                    'total_abierto': int(va.total) if va else 0,
+                    'venta_abierta_id': va.id if va else None,
+                    'moneda_fisica': bool(va and cuenta_moneda_fisica(va)),
+                    'pedidos_activos': pedidos_activos_por_mesa.get(m.id, 0),
+                })
 
     context = {
         'caja_cerrada_jornada': caja_cerrada_jornada,
-
         "jornada_activa": jornada_activa,
-
-        "caja_activa": caja_activa,
-
+        "caja_activa": None if pos_bloqueado else caja_activa,
+        "puede_configurar_pin": perfil is not None,
         "resumen_caja": resumen_caja,
-
         "ventas_recientes": ventas_recientes,
-
         "punto_venta": local_operativo,
-
         "usuario": request.user,
-
         "hoy_str": hoy.strftime("%d/%m/%Y"),
-
         "ahora_hora_str": ahora_dt.strftime("%H:%M"),
-
         "en_horario": en_horario,
-
         "horario_oficial": "10:00 a 18:00",
-
         "pedidos_cajero_data": pedidos_cajero_data,
         "pedidos_cajero_json": json.dumps(pedidos_cajero_data),
-
         "kpi_en_desarrollo": kpi_en_desarrollo,
-
         "kpi_cocina": kpi_cocina,
-
         "kpi_barra": kpi_barra,
-
         "kpi_listos": kpi_listos,
-
         "mesas_salon_info": mesas_salon_info,
-
         "mesas_libres_count": mesas_libres_count,
-
         "mesas_ocupadas_count": mesas_ocupadas_count,
-
-        "pos_bloqueado": bool(request.session.get('_safari_pos_bloqueado')),
-
+        "pos_bloqueado": pos_bloqueado,
     }
 
     context['ruta_monitor_pos'] = _ruta_monitor_pos(request)
@@ -1829,7 +1791,7 @@ def api_desbloquear_pin_pos(request):
         return JsonResponse({'ok': False, 'error': 'Método no permitido.'}, status=405)
 
     perfil = getattr(request.user, 'perfil', None)
-    if not perfil:
+    if not perfil and not (request.user.is_superuser or request.user.is_staff):
         return JsonResponse({'ok': False, 'error': 'Perfil operativo no encontrado.'}, status=403)
 
     accion = (request.POST.get('accion') or 'desbloquear').strip().lower()
@@ -1853,11 +1815,16 @@ def api_desbloquear_pin_pos(request):
         return resp_429
 
     if accion == 'configurar_pin':
-        password = (request.POST.get('password') or '')[:128]
+        if not perfil:
+            return JsonResponse(
+                {'ok': False, 'error': 'No tienes un perfil de empleado asociado para configurar PIN numérico.'},
+                status=403,
+            )
+        password = request.POST.get('password', '')
         nuevo_pin = (request.POST.get('nuevo_pin') or '').strip()
         if not password or not request.user.check_password(password):
             return JsonResponse({'ok': False, 'error': 'Contraseña actual incorrecta.'}, status=403)
-        if not (len(nuevo_pin) == 4 and nuevo_pin.isdigit()):
+        if not (len(nuevo_pin) == 4 and nuevo_pin.isascii() and nuevo_pin.isdigit()):
             return JsonResponse(
                 {'ok': False, 'error': 'El PIN operativo debe tener exactamente 4 dígitos numéricos.'},
                 status=400,
@@ -1866,12 +1833,12 @@ def api_desbloquear_pin_pos(request):
         return JsonResponse({'ok': True, 'mensaje': 'PIN operativo cifrado configurado correctamente.'})
 
     pin = (request.POST.get('pin') or '').strip()
-    password = (request.POST.get('password') or '')[:128]
+    password = request.POST.get('password', '')
 
     if pin:
-        if not (len(pin) == 4 and pin.isdigit()):
+        if not (len(pin) == 4 and pin.isascii() and pin.isdigit()):
             return JsonResponse({'ok': False, 'error': 'El PIN debe tener 4 dígitos numéricos.'}, status=400)
-        if not perfil.pin_operativo_hash:
+        if not perfil or not perfil.pin_operativo_hash:
             return JsonResponse(
                 {
                     'ok': False,
@@ -1893,334 +1860,200 @@ def api_desbloquear_pin_pos(request):
     return JsonResponse({'ok': False, 'error': 'Ingresa tu PIN operativo o contraseña de turno.'}, status=400)
 
 
+def _parsear_monto_apertura_seguro(raw_val):
+    """Valida monto de apertura finito en CLP [0..99999999.99]; vacío equivale a Decimal('0')."""
+    txt = (raw_val or '').strip()
+    if not txt:
+        return Decimal('0'), None
+    dec = _parsear_decimal_finito(txt)
+    if dec is None or dec < Decimal('0') or dec > Decimal('99999999.99'):
+        return None, "El monto de apertura debe ser un valor numérico finito entre $0 y $99.999.999 CLP."
+    return dec, None
+
+
+def _aplicar_traspaso_pendiente_cajero(user, punto_venta, monto_apertura):
+    """Hereda el último [TRASPASO_PENDIENTE] cerrado del MISMO cajero y MISMO local cuando abre con $0."""
+    if monto_apertura != Decimal('0') or not punto_venta:
+        return None, Decimal('0')
+    caja_pendiente = (
+        Caja.objects.select_for_update()
+        .filter(
+            cajero=user,
+            punto_venta=punto_venta,
+            estado='CERRADA',
+            total_efectivo_declarado__gt=0,
+            observaciones__contains='[TRASPASO_PENDIENTE]',
+        )
+        .order_by('-fecha_hora_apertura', '-id')
+        .first()
+    )
+    if not caja_pendiente:
+        return None, Decimal('0')
+    saldo_traspaso = Decimal(str(caja_pendiente.total_efectivo_declarado or 0))
+    if saldo_traspaso <= Decimal('0'):
+        return None, Decimal('0')
+    caja_pendiente.observaciones = (caja_pendiente.observaciones or '').replace(
+        '[TRASPASO_PENDIENTE]', '[TRASPASO_APLICADO]'
+    )
+    caja_pendiente.save(update_fields=['observaciones'])
+    return caja_pendiente, saldo_traspaso
+
+
 @requiere_rol(['CAJERO', 'ADMINISTRADOR'])
-
 def abrir_jornada(request):
-
     """
-
     RF02: El primer cajero (o administrador) abre la jornada diaria de operaciones del parque.
-
     Simultáneamente se inicializa la caja individual del primer cajero (RF03).
-
     """
-
     if request.method == 'POST':
-
         perfil = getattr(request.user, 'perfil', None)
-
         if not perfil or not perfil.punto_venta_actual:
-
             messages.error(request, "No tienes un Punto de Venta asignado a tu perfil. Solicita al Administrador que te asigne un puesto de trabajo antes de abrir la jornada y la caja.")
-
             return redirect(_ruta_monitor_pos(request))
 
+        monto_apertura, err_monto = _parsear_monto_apertura_seguro(request.POST.get('monto_apertura', ''))
+        if err_monto:
+            messages.error(request, err_monto)
+            return redirect(_ruta_monitor_pos(request))
 
+        try:
+            with transaction.atomic():
+                hoy = timezone.localdate()
+                jornada_activa = Jornada.objects.select_for_update().filter(estado='ABIERTA', fecha=hoy).first()
+                if jornada_activa:
+                    messages.info(request, f"Ya existe una jornada operativa abierta hoy (Jornada #{jornada_activa.id}). Te incorporas a ella.")
+                    return redirect(_ruta_monitor_pos(request))
 
-        with transaction.atomic():
+                observaciones = limpiar_texto_seguro(request.POST.get('observaciones', ''), max_length=200)
 
-            hoy = timezone.localdate()
+                # Protección integral de contingencia: cierra jornadas/cajas/cuentas/pedidos/mesas pendientes de días previos
+                proteger_contingencia_operativa(usuario=request.user, forzar=True)
+                Mesa.objects.filter(estado='OCUPADA').exclude(
+                    id__in=Venta.objects.filter(estado='ABIERTA', mesa__isnull=False).values_list('mesa_id', flat=True)
+                ).update(estado='HABILITADA', fecha_ocupacion=None, mesero_asignado=None, comensales_actuales=0)
 
-            jornada_activa = Jornada.objects.filter(estado='ABIERTA', fecha=hoy).first()
-
-            if jornada_activa:
-
-                messages.info(request, f"Ya existe una jornada operativa abierta hoy (Jornada #{jornada_activa.id}). Te incorporas a ella.")
-
-                return redirect(_ruta_monitor_pos(request))
-
-
-
-            observaciones = limpiar_texto_seguro(request.POST.get('observaciones', ''), max_length=200)
-
-            monto_apertura_raw = request.POST.get('monto_apertura', '').strip()
-
-            try:
-
-                monto_apertura = float(monto_apertura_raw) if monto_apertura_raw else 0.0
-
-                if monto_apertura < 0:
-
-                    monto_apertura = 0.0
-
-            except ValueError:
-
-                monto_apertura = 0.0
-
-
-
-            # Protección integral de contingencia: cierra jornadas/cajas/cuentas/pedidos/mesas pendientes de días previos
-
-            proteger_contingencia_operativa(usuario=request.user, forzar=True)
-
-            Mesa.objects.filter(estado='OCUPADA').exclude(
-                id__in=Venta.objects.filter(estado='ABIERTA', mesa__isnull=False).values_list('mesa_id', flat=True)
-            ).update(estado='HABILITADA', fecha_ocupacion=None)
-
-
-
-            # Recuperación de saldo protegido ante apagón previo si el cajero ingresa fondo $0
-
-            contingencia_msg = ""
-
-            caja_pendiente = Caja.objects.select_for_update().filter(
-
-                punto_venta=perfil.punto_venta_actual,
-
-                observaciones__contains='[TRASPASO_PENDIENTE]'
-
-            ).exclude(jornada__fecha=hoy).order_by('-fecha_hora_apertura').first()
-
-            if not caja_pendiente:
-
-                caja_pendiente = Caja.objects.select_for_update().filter(
-
-                    cajero=request.user,
-
-                    observaciones__contains='[TRASPASO_PENDIENTE]'
-
-                ).exclude(jornada__fecha=hoy).order_by('-fecha_hora_apertura').first()
-
-
-
-            if caja_pendiente:
-
-                saldo_traspaso = Decimal(str(caja_pendiente.total_efectivo_declarado or 0))
-
-                if monto_apertura == 0.0 and saldo_traspaso > 0:
-
-                    caja_pendiente.observaciones = (caja_pendiente.observaciones or '').replace(
-
-                        '[TRASPASO_PENDIENTE]', '[TRASPASO_APLICADO]'
-
-                    )
-
-                    caja_pendiente.save(update_fields=['observaciones'])
-
-                    monto_apertura = float(saldo_traspaso)
-
+                # Recuperación de saldo protegido del mismo cajero si abre con fondo $0
+                contingencia_msg = ""
+                caja_pendiente, saldo_traspaso = _aplicar_traspaso_pendiente_cajero(
+                    request.user, perfil.punto_venta_actual, monto_apertura
+                )
+                if caja_pendiente:
+                    monto_apertura = saldo_traspaso
                     observaciones = f"Fondo traspasado por contingencia eléctrica previa: ${int(saldo_traspaso):,} CLP (Caja #{caja_pendiente.id})"
-
                     contingencia_msg = f" ⚡ Contingencia por corte de energía resuelta: Se traspasó el saldo en efectivo de ${int(saldo_traspaso):,} CLP de la jornada anterior como fondo inicial."
 
+                # Crear la Jornada diaria oficial de hoy
+                nueva_jornada = Jornada.objects.create(
+                    usuario_apertura=request.user,
+                    estado='ABIERTA',
+                    observaciones=observaciones or f"Apertura de jornada por cajero {request.user.get_full_name() or request.user.username}"
+                )
 
+                # Crear la caja individual para este cajero (RF03)
+                punto_venta = perfil.punto_venta_actual
+                nombre_caja = f"Caja {punto_venta.nombre.split()[0]} - {request.user.first_name or request.user.username}"
+                monto_entero = int(monto_apertura.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+                obs_caja = f"Apertura inicial con fondo: ${monto_entero:,}" if monto_apertura > 0 else "Apertura inicial sin fondo"
 
-            # Crear la Jornada diaria oficial de hoy
+                nueva_caja, _ = Caja.objects.get_or_create(
+                    jornada=nueva_jornada,
+                    cajero=request.user,
+                    defaults={
+                        "nombre": nombre_caja,
+                        "punto_venta": punto_venta,
+                        "monto_apertura": monto_apertura,
+                        "estado": 'ABIERTA',
+                        "observaciones": obs_caja
+                    }
+                )
+        except IntegrityError:
+            hoy = timezone.localdate()
+            jornada_activa = Jornada.objects.filter(estado='ABIERTA', fecha=hoy).first()
+            if jornada_activa:
+                messages.info(request, f"Ya existe una jornada operativa abierta hoy (Jornada #{jornada_activa.id}). Te incorporas a ella.")
+                return redirect(_ruta_monitor_pos(request))
+            raise
 
-            nueva_jornada = Jornada.objects.create(
-
-                usuario_apertura=request.user,
-
-                estado='ABIERTA',
-
-                observaciones=observaciones or f"Apertura de jornada por cajero {request.user.get_full_name() or request.user.username}"
-
-            )
-
-
-
-            # Crear la caja individual para este cajero (RF03)
-
-            punto_venta = perfil.punto_venta_actual
-
-            nombre_caja = f"Caja {punto_venta.nombre.split()[0]} - {request.user.first_name or request.user.username}"
-
-            obs_caja = f"Apertura inicial con fondo: ${int(monto_apertura):,}" if monto_apertura > 0 else "Apertura inicial sin fondo"
-
-
-
-            nueva_caja, _ = Caja.objects.get_or_create(
-
-                jornada=nueva_jornada,
-
-                cajero=request.user,
-
-                defaults={
-
-                    "nombre": nombre_caja,
-
-                    "punto_venta": punto_venta,
-
-                    "monto_apertura": monto_apertura,
-
-                    "estado": 'ABIERTA',
-
-                    "observaciones": obs_caja
-
-                }
-
-            )
-
-
-
-        fondo_txt = f" con fondo inicial de ${int(monto_apertura):,}" if monto_apertura > 0 else ""
-
+        fondo_txt = f" con fondo inicial de ${int(monto_apertura.quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}" if monto_apertura > 0 else ""
         messages.success(request, f"¡Jornada #{nueva_jornada.id} abierta con éxito! Tu {nueva_caja.nombre} quedó habilitada{fondo_txt}.{contingencia_msg}")
-
         return redirect(_ruta_monitor_pos(request))
-
-
 
     return redirect(_ruta_monitor_pos(request))
 
 
-
-
-
 @requiere_rol(['CAJERO', 'ADMINISTRADOR'])
-
 def abrir_caja(request):
-
     """
-
     RF03: Cada cajero que ingresa a una jornada abierta habilita su propia caja individual.
-
     Si ya posee una caja abierta en esta jornada, la reutiliza y no crea duplicados.
-
     """
-
     if request.method == 'POST':
-
         perfil = getattr(request.user, 'perfil', None)
-
         if not perfil or not perfil.punto_venta_actual:
-
             messages.error(request, "No tienes un Punto de Venta asignado a tu perfil. Solicita al Administrador que te asigne un puesto de trabajo antes de abrir la caja.")
-
             return redirect(_ruta_monitor_pos(request))
 
-
+        monto_apertura, err_monto = _parsear_monto_apertura_seguro(request.POST.get('monto_apertura', ''))
+        if err_monto:
+            messages.error(request, err_monto)
+            return redirect(_ruta_monitor_pos(request))
 
         proteger_contingencia_operativa(usuario=request.user)
-
         with transaction.atomic():
-
             hoy = timezone.localdate()
-
             jornada_activa = Jornada.objects.select_for_update().filter(estado='ABIERTA', fecha=hoy).first()
-
             if not jornada_activa:
-
                 messages.error(request, "No existe una jornada abierta para el día de hoy. Debe realizarse la apertura de jornada primero.")
-
                 return redirect(_ruta_monitor_pos(request))
 
-
-
             # Reutilizar caja si ya existe una abierta para este cajero en esta jornada
-
             caja_existente = Caja.objects.select_for_update().filter(
-
                 jornada=jornada_activa,
-
                 cajero=request.user
-
             ).first()
-
-
 
             if caja_existente and caja_existente.estado != 'ABIERTA':
                 messages.warning(request, "No puedes abrir una nueva caja en esta jornada. Solicita al Administrador que revise y valide el cierre anterior. Solo se permite una caja por cajero y jornada.")
                 return redirect(_ruta_monitor_pos(request))
 
             if caja_existente:
-
                 messages.info(request, f"Ya tienes una caja activa en esta jornada ({caja_existente.nombre}). Continuando turno.")
-
                 return redirect(_ruta_monitor_pos(request))
 
-
-
-            monto_apertura_raw = request.POST.get('monto_apertura', '').strip()
-
-            try:
-
-                monto_apertura = Decimal(monto_apertura_raw) if monto_apertura_raw else Decimal('0')
-                if not monto_apertura.is_finite() or monto_apertura > Decimal('99999999.99'):
-                    raise ValueError()
-
-                if monto_apertura < 0:
-
-                    monto_apertura = 0.0
-
-            except (ValueError, ArithmeticError):
-
-                monto_apertura = 0.0
-
-
-
             punto_venta = perfil.punto_venta_actual
-
-            caja_pend = Caja.objects.select_for_update().filter(
-
-                cajero=request.user,
-
-                observaciones__contains='[TRASPASO_PENDIENTE]'
-
-            ).exclude(jornada__fecha=hoy).order_by('-fecha_hora_apertura').first()
-
             obs_post = limpiar_texto_seguro(request.POST.get('observaciones', ''), max_length=200)
-
+            caja_pend, saldo_trasp = _aplicar_traspaso_pendiente_cajero(
+                request.user, punto_venta, monto_apertura
+            )
             if caja_pend:
-
-                saldo_trasp = Decimal(str(caja_pend.total_efectivo_declarado or 0))
-
-                if monto_apertura == 0.0 and saldo_trasp > 0:
-
-                    caja_pend.observaciones = (caja_pend.observaciones or '').replace('[TRASPASO_PENDIENTE]', '[TRASPASO_APLICADO]')
-
-                    caja_pend.save(update_fields=['observaciones'])
-
-                    monto_apertura = saldo_trasp
-
-                    if not obs_post:
-
-                        obs_post = f"Fondo traspasado por contingencia previa: ${int(saldo_trasp):,} CLP (Caja #{caja_pend.id})"
+                monto_apertura = saldo_trasp
+                if not obs_post:
+                    obs_post = f"Fondo traspasado por contingencia previa: ${int(saldo_trasp):,} CLP (Caja #{caja_pend.id})"
 
             nombre_caja = f"Caja {punto_venta.nombre.split()[0]} - {request.user.first_name or request.user.username}"
-
-            observaciones = obs_post or (f"Fondo inicial: ${int(monto_apertura):,}" if monto_apertura > 0 else "Sin fondo inicial")
-
-
+            monto_entero = int(monto_apertura.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+            observaciones = obs_post or (f"Fondo inicial: ${monto_entero:,}" if monto_apertura > 0 else "Sin fondo inicial")
 
             nueva_caja, creada = Caja.objects.get_or_create(
-
                 jornada=jornada_activa,
-
                 cajero=request.user,
-
                 defaults={
-
                     "nombre": nombre_caja,
-
                     "punto_venta": punto_venta,
-
                     "monto_apertura": monto_apertura,
-
                     "estado": 'ABIERTA',
-
                     "observaciones": observaciones
-
                 }
-
             )
 
-
-
         if creada:
-
-            fondo_txt = f" con fondo inicial de ${int(monto_apertura):,}" if monto_apertura > 0 else ""
-
+            fondo_txt = f" con fondo inicial de ${int(monto_apertura.quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,}" if monto_apertura > 0 else ""
             messages.success(request, f"¡Tu {nueva_caja.nombre} ha sido habilitada en la Jornada #{jornada_activa.id}{fondo_txt}!")
-
         elif nueva_caja.estado == 'ABIERTA':
             messages.info(request, f"Ya tienes tu {nueva_caja.nombre} habilitada en la Jornada #{jornada_activa.id}.")
         else:
             messages.warning(request, "No se abrió una nueva caja: el Administrador debe revisar y validar el cierre anterior. Solo se permite una caja por cajero y jornada.")
-
         return redirect(_ruta_monitor_pos(request))
-
-
 
     return redirect(_ruta_monitor_pos(request))
 
@@ -2255,7 +2088,10 @@ def cerrar_caja(request):
 
         with transaction.atomic():
 
-            caja = get_object_or_404(Caja.objects.select_for_update(), id=caja_id)
+            # Serializar cierres simultáneos y nuevas rondas en el mismo orden Jornada -> Caja.
+            jornada_id = get_object_or_404(Caja.objects.only('jornada_id'), id=caja_id).jornada_id
+            Jornada.objects.select_for_update().get(pk=jornada_id)
+            caja = get_object_or_404(Caja.objects.select_for_update(), id=caja_id, jornada_id=jornada_id)
 
 
 
@@ -2281,6 +2117,26 @@ def cerrar_caja(request):
 
                 return redirect(_ruta_monitor_pos(request))
 
+            otra_caja_abierta = Caja.objects.select_for_update().filter(
+                punto_venta=caja.punto_venta,
+                jornada=caja.jornada,
+                estado='ABIERTA',
+            ).exclude(pk=caja.pk).order_by('id').first()
+            hay_otra_caja_abierta = otra_caja_abierta is not None
+            if not hay_otra_caja_abierta:
+                hay_cuentas_abiertas = Venta.objects.filter(
+                    punto_venta=caja.punto_venta,
+                    estado='ABIERTA',
+                ).filter(Q(caja=caja) | Q(caja__jornada=caja.jornada)).exists()
+                hay_mesas_ocupadas = Mesa.objects.filter(punto_venta=caja.punto_venta, estado='OCUPADA').exists()
+                if hay_cuentas_abiertas or hay_mesas_ocupadas:
+                    messages.error(
+                        request,
+                        "No puedes cerrar la única caja abierta del local mientras existan cuentas abiertas o mesas ocupadas en atención. "
+                        "Cobra o anula las cuentas pendientes y libera las mesas antes de cerrar caja.",
+                    )
+                    return redirect(_ruta_monitor_pos(request))
+
 
 
             # El servidor valida los mismos enteros y límites del formulario.
@@ -2301,6 +2157,16 @@ def cerrar_caja(request):
             if caja.calcular_total_arqueo() > Decimal('99999999.99'):
                 messages.error(request, "El efectivo contado no puede superar $99.999.999. Revisa las cantidades antes de cerrar.")
                 return redirect(_ruta_monitor_pos(request))
+
+            if otra_caja_abierta:
+                ventas_abiertas_ids = list(
+                    Venta.objects.select_for_update()
+                    .filter(caja=caja, estado='ABIERTA')
+                    .order_by('id')
+                    .values_list('id', flat=True)
+                )
+                if ventas_abiertas_ids:
+                    Venta.objects.filter(id__in=ventas_abiertas_ids).update(caja=otra_caja_abierta)
 
             obs_cierre = limpiar_texto_seguro(request.POST.get('observaciones_cierre', ''), max_length=200)
 
@@ -2826,6 +2692,13 @@ def crear_ticket(request):
                     messages.error(request, f"La mesa {mesa_obj.identificador} se encuentra inactiva o en mantenimiento.")
                     return redirect('crear_ticket')
 
+                if mesa_obj.estado == 'RESERVADA' and request.POST.get('confirmar_reserva') not in ('1', 'true', 'True', 'on'):
+                    err_res = f"La mesa {mesa_obj.identificador} está RESERVADA. Confirma antes de ocuparla."
+                    if es_ajax_req:
+                        return JsonResponse({'ok': False, 'error': err_res}, status=400)
+                    messages.warning(request, err_res)
+                    return redirect('crear_ticket')
+
                 if modo_cuenta == 'PAGADA' and Venta.objects.select_for_update().filter(mesa=mesa_obj, estado='ABIERTA').exists():
                     if es_ajax_req:
                         return JsonResponse({'ok': False, 'error': f"La mesa {mesa_obj.identificador} ya tiene una cuenta abierta en salón."}, status=400)
@@ -3083,10 +2956,16 @@ def crear_ticket(request):
             descuento_medio_pago = Decimal('0')
             campana_promo_aplicada = None
             if not es_desc_funcionario:
-                items_campana = [{'producto': p, 'subtotal': calc['subtotal']} for p, calc, _ in lineas_calculadas]
+                items_campana = [
+                    {'producto': p, 'subtotal': calc['subtotal'], 'cantidad': calc['cantidad']}
+                    for p, calc, _ in lineas_calculadas
+                ]
                 for camp in OfertaTemporada.objects.select_for_update().filter(activa=True):
                     if camp.es_vigente():
-                        if camp.medio_pago_requerido in ['TODOS', metodo_pago]:
+                        # Al enviar una ronda aún no existe un pago confirmado.
+                        if camp.medio_pago_requerido == 'TODOS' or (
+                            modo_cuenta == 'PAGADA' and camp.medio_pago_requerido == metodo_pago
+                        ):
                             desc_cand = camp.calcular_descuento(subtotal_efectivo, medio_pago=metodo_pago, items=items_campana)
                             if desc_cand > descuento_medio_pago:
                                 descuento_medio_pago = desc_cand
@@ -3151,26 +3030,14 @@ def crear_ticket(request):
 
                     )
 
-                if mesa_obj.estado == 'HABILITADA':
-
-                    mesa_obj.ocupar()
-
-                elif mesa_obj.estado != 'OCUPADA':
-
-                    mesa_obj.estado = 'OCUPADA'
-
-                    mesa_obj.save(update_fields=['estado'])
+                if mesa_obj.estado in ('HABILITADA', 'RESERVADA') or (mesa_obj.estado == 'OCUPADA' and mesa_obj.fecha_ocupacion is None):
+                    mesa_obj.ocupar(comensales=_parsear_comensales_seguro(request.POST.get('comensales')))
 
             else:
 
                 tiene_promo_moneda = (not es_desc_funcionario) and any(
-
-                    (prod and getattr(prod, 'tipo_oferta', '') == 'SEGUNDA_1') or
-
-                    (calc.get('precio_aplicado') in [Decimal('1'), Decimal('5'), 1, 5])
-
+                    linea_moneda_fisica(calc['precio_aplicado'], calc['cantidad'], calc['motivo'])
                     for prod, calc, _ in lineas_calculadas
-
                 )
 
                 # Opciones Dinámicas de Propina (0%, 10%, 15%, 20% o personalizada - EXENTA DE IVA Ley 20.918)
@@ -3179,10 +3046,11 @@ def crear_ticket(request):
                 pct_raw = request.POST.get('porcentaje_propina')
                 monto_propina_raw = request.POST.get('monto_propina')
                 incluir_propina = request.POST.get('incluir_propina') in ['1', 'true', 'on', True]
+                pct_norm = str(pct_raw).strip() if pct_raw is not None else ''
 
-                if pct_raw is not None and str(pct_raw).strip() != '':
+                if pct_norm and pct_norm.lower() != 'manual':
                     try:
-                        porcentaje_propina = max(0, min(100, int(pct_raw)))
+                        porcentaje_propina = max(0, min(100, int(pct_norm)))
                         monto_propina_calculada = Decimal(str(int(round(subtotal_efectivo * Decimal(str(porcentaje_propina)) / Decimal('100')))))
                     except (ValueError, TypeError):
                         porcentaje_propina = 0
@@ -3224,16 +3092,8 @@ def crear_ticket(request):
                 )
 
                 if modalidad == 'MESA' and mesa_obj:
-
-                    if mesa_obj.estado == 'HABILITADA':
-
-                        mesa_obj.ocupar()
-
-                    elif mesa_obj.estado != 'OCUPADA':
-
-                        mesa_obj.estado = 'OCUPADA'
-
-                        mesa_obj.save(update_fields=['estado'])
+                    if mesa_obj.estado in ('HABILITADA', 'RESERVADA') or (mesa_obj.estado == 'OCUPADA' and mesa_obj.fecha_ocupacion is None):
+                        mesa_obj.ocupar(comensales=_parsear_comensales_seguro(request.POST.get('comensales')))
 
 
 
@@ -3301,14 +3161,6 @@ def crear_ticket(request):
 
 
 
-                nota_pedido = nota
-
-                if calc['es_precio_especial']:
-
-                    nota_pedido = f"{nota_pedido} [{calc['motivo']}]".strip()
-
-
-
                 DetallePedido.objects.create(
 
                     pedido=pedido,
@@ -3317,7 +3169,7 @@ def crear_ticket(request):
 
                     cantidad=calc['cantidad'],
 
-                    observaciones=nota_pedido
+                    observaciones=nota
 
                 )
 
@@ -3409,7 +3261,7 @@ def crear_ticket(request):
 
             if es_ajax_req:
 
-                respuesta_post_tx = JsonResponse({
+                respuesta_post_tx = {
 
                     'ok': True,
 
@@ -3454,7 +3306,7 @@ def crear_ticket(request):
 
                     )
 
-                })
+                }
 
             else:
 
@@ -3462,9 +3314,7 @@ def crear_ticket(request):
 
                 respuesta_post_tx = redirect('crear_ticket')
 
-        despachar_impresiones_tickets(tickets_pendientes_tcp, usuario_emisor=request.user)
-        if respuesta_post_tx is not None:
-            return respuesta_post_tx
+        return _despachar_y_responder(request, tickets_pendientes_tcp, respuesta_post_tx)
 
 
 
@@ -3510,6 +3360,7 @@ def crear_ticket(request):
             'id': o.id,
             'nombre': o.nombre,
             'tipo_campana': o.tipo_campana,
+            'precio_segunda_unidad': float(o.precio_segunda_unidad) if o.precio_segunda_unidad is not None else None,
             'medio_pago_requerido': o.medio_pago_requerido,
             'banco_convenio': o.banco_convenio or '',
             'descuento_porcentaje': float(o.descuento_porcentaje),
@@ -4175,6 +4026,7 @@ def _validar_clave_colaborador(password, user_candidate=None):
 @never_cache
 @requiere_rol(['ADMINISTRADOR'])
 
+@transaction.atomic
 def administrador_trabajadores(request):
 
     """Gestión de Trabajadores (CRUD, minimización de datos, límite de 1 puesto de trabajo y alertas de traslado)"""
@@ -4206,7 +4058,35 @@ def administrador_trabajadores(request):
                 messages.error(request, mensaje)
                 return redirect('administrador_trabajadores')
 
-            perfil = get_object_or_404(PerfilEmpleado, id=perfil_id)
+            if accion in ('modificar', 'desactivar', 'eliminar'):
+                list(
+                    PerfilEmpleado.objects.select_for_update()
+                    .filter(rol='ADMINISTRADOR', activo=True)
+                    .order_by('id')
+                    .values_list('id', flat=True)
+                )
+
+            perfil = get_object_or_404(PerfilEmpleado.objects.select_for_update(), id=perfil_id)
+            local_actual_id = str(perfil.punto_venta_actual_id or 'none')
+            cambia_asignacion = (
+                accion in ('desactivar', 'eliminar')
+                or (accion == 'trasladar' and request.POST.get('nuevo_local_id') != local_actual_id)
+                or (accion == 'modificar' and (
+                    request.POST.get('rol', perfil.rol) != perfil.rol
+                    or request.POST.get('local_id', local_actual_id) != local_actual_id
+                ))
+            )
+            if cambia_asignacion:
+                motivo_bloqueo = None
+                if Caja.objects.filter(cajero=perfil.usuario, estado='ABIERTA').exists():
+                    motivo_bloqueo = "Tiene una caja individual actualmente abierta. Debe cerrarla y arquearla antes del cambio."
+                elif Mesa.objects.filter(mesero_asignado=perfil.usuario).exists():
+                    motivo_bloqueo = "Tiene mesas asignadas. Debe liberarlas o reasignarlas antes del cambio."
+                if motivo_bloqueo:
+                    if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', ''):
+                        return JsonResponse({'status': 'error', 'mensaje': motivo_bloqueo}, status=409)
+                    messages.error(request, motivo_bloqueo)
+                    return redirect('administrador_trabajadores')
 
         if accion == 'crear':
             ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
@@ -4344,10 +4224,6 @@ def administrador_trabajadores(request):
 
                 user.set_password(nueva_pass)
 
-            user.save()
-
-
-
             rut_post = request.POST.get('rut', '').strip()
             if rut_post:
                 perfil.rut = limpiar_texto_seguro(rut_post, max_length=12)
@@ -4384,24 +4260,6 @@ def administrador_trabajadores(request):
 
 
 
-                # Control Anti-Fraude: No cambiar de rol si tiene una caja actualmente abierta
-
-                if perfil.rol == 'CAJERO' and nuevo_rol != 'CAJERO':
-
-                    if Caja.objects.filter(cajero=user, estado='ABIERTA').exists():
-
-                        messages.error(
-
-                            request,
-
-                            f"Acción denegada por control anti-fraude: '{user.get_full_name() or user.username}' tiene una caja individual abierta. "
-
-                            "Debe cerrar y arquear la caja antes de cambiar su rol operativo."
-
-                        )
-
-                        return redirect('administrador_trabajadores')
-
                 perfil.rol = nuevo_rol
 
 
@@ -4412,14 +4270,21 @@ def administrador_trabajadores(request):
 
 
 
-            nuevo_local_id = request.POST.get('local_id')
+            nuevo_local_id = request.POST.get('local_id', local_actual_id)
 
-            nuevo_local = PuntoVenta.objects.filter(id=nuevo_local_id).first() if (nuevo_local_id and nuevo_local_id != 'none') else None
+            nuevo_local = None
+            if nuevo_local_id != 'none':
+                if nuevo_local_id.isascii() and nuevo_local_id.isdigit() and len(nuevo_local_id) <= 18:
+                    nuevo_local = PuntoVenta.objects.filter(pk=nuevo_local_id).first()
+                if not nuevo_local:
+                    messages.error(request, "Selecciona un local válido o la opción sin asignar.")
+                    return redirect('administrador_trabajadores')
 
             antiguo_local = perfil.punto_venta_actual
 
 
 
+            user.save()
             # Si el administrador cambió el puesto de trabajo (local), se emite la Alerta de Traslado
 
             if nuevo_local != antiguo_local:
@@ -4432,7 +4297,8 @@ def administrador_trabajadores(request):
 
                     punto_venta_origen=antiguo_local,
 
-                    punto_venta_destino=nuevo_local if nuevo_local else PuntoVenta.objects.first(),
+                    punto_venta_destino=nuevo_local,
+                    autorizado_por=request.user,
 
                     motivo=motivo
 
@@ -4446,7 +4312,7 @@ def administrador_trabajadores(request):
 
                 destino_nom = nuevo_local.nombre if nuevo_local else "Sin Asignar"
 
-                messages.warning(request, f"🚨 ALERTA EMITIDA: '{user.get_full_name()}' trasladado desde '{origen_nom}' hacia '{destino_nom}'. Se ha notificado al punto de venta.")
+                messages.warning(request, f"Asignación de {user.get_full_name() or user.username} actualizada de «{origen_nom}» a «{destino_nom}».")
 
             else:
 
@@ -4508,30 +4374,16 @@ def administrador_trabajadores(request):
 
         elif accion == 'desactivar':
 
+            msg_bloqueo_desact = None
             if perfil.usuario == request.user:
+                msg_bloqueo_desact = "Acción denegada por seguridad: No puedes desactivar tu propia cuenta de administrador."
+            elif perfil.rol == 'ADMINISTRADOR' and perfil.activo and PerfilEmpleado.objects.filter(rol='ADMINISTRADOR', activo=True).count() <= 1:
+                msg_bloqueo_desact = "Acción denegada por seguridad: Este es el único administrador activo del sistema. No se puede desactivar para evitar la pérdida total de acceso administrativo."
 
-                messages.error(request, "Acción denegada por seguridad: No puedes desactivar tu propia cuenta de administrador.")
-
-                return redirect('administrador_trabajadores')
-
-            if perfil.rol == 'ADMINISTRADOR' and PerfilEmpleado.objects.filter(rol='ADMINISTRADOR', activo=True).count() <= 1:
-
-                messages.error(request, "Acción denegada por seguridad: Este es el único administrador activo del sistema. No se puede desactivar para evitar la pérdida total de acceso administrativo.")
-
-                return redirect('administrador_trabajadores')
-
-            if Caja.objects.filter(cajero=perfil.usuario, estado='ABIERTA').exists():
-
-                messages.error(
-
-                    request,
-
-                    f"Imposible desactivar a '{perfil.usuario.get_full_name() or perfil.usuario.username}': "
-
-                    "Tiene una caja individual actualmente abierta. Debe cerrar y arquear la caja antes de dar de baja al colaborador (Control Anti-Fraude)."
-
-                )
-
+            if msg_bloqueo_desact:
+                if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', ''):
+                    return JsonResponse({'status': 'error', 'mensaje': msg_bloqueo_desact}, status=409)
+                messages.error(request, msg_bloqueo_desact)
                 return redirect('administrador_trabajadores')
 
             perfil.activo = False
@@ -4638,24 +4490,19 @@ def administrador_trabajadores(request):
 
         elif accion == 'eliminar':
 
-            if Caja.objects.filter(cajero=perfil.usuario, estado='ABIERTA').exists():
-
-                messages.error(
-
-                    request,
-
-                    f"Imposible eliminar a '{perfil.usuario.get_full_name() or perfil.usuario.username}': "
-
-                    "Tiene una caja individual actualmente abierta. Debe cerrar y arquear la caja antes de dar de baja al colaborador (Control Anti-Fraude)."
-
+            msg_bloqueo_elim = None
+            if perfil.usuario == request.user:
+                msg_bloqueo_elim = "Acción denegada: No puedes eliminar tu propia cuenta de administrador en uso."
+            elif perfil.rol == 'ADMINISTRADOR' and perfil.activo and PerfilEmpleado.objects.filter(rol='ADMINISTRADOR', activo=True).count() <= 1:
+                msg_bloqueo_elim = (
+                    "Acción denegada por seguridad: Este es el único administrador activo del sistema. "
+                    "No se puede eliminar para evitar la pérdida total de acceso administrativo."
                 )
 
-                return redirect('administrador_trabajadores')
-
-            if perfil.usuario == request.user:
-
-                messages.error(request, "Acción denegada: No puedes eliminar tu propia cuenta de administrador en uso.")
-
+            if msg_bloqueo_elim:
+                if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', ''):
+                    return JsonResponse({'status': 'error', 'mensaje': msg_bloqueo_elim}, status=409)
+                messages.error(request, msg_bloqueo_elim)
                 return redirect('administrador_trabajadores')
 
             nom = perfil.usuario.get_full_name() or perfil.usuario.username
@@ -4735,6 +4582,7 @@ def administrador_trabajadores(request):
 
 @requiere_rol(['ADMINISTRADOR'])
 
+@transaction.atomic
 def administrador_mesas(request):
 
     """
@@ -4759,17 +4607,9 @@ def administrador_mesas(request):
 
     local_seleccionado = None
 
-    if local_id_filtro:
-
-        try:
-
-            local_id = int(local_id_filtro)
-
-            local_seleccionado = PuntoVenta.objects.filter(id=local_id).first()
-
-        except (ValueError, TypeError):
-
-            pass
+    local_id = _parsear_id_positivo(local_id_filtro)
+    if local_id is not None:
+        local_seleccionado = PuntoVenta.objects.filter(id=local_id).first()
 
 
 
@@ -4794,6 +4634,7 @@ def administrador_mesas(request):
             capacidad_raw = request.POST.get('capacidad', '4')
 
             estado = request.POST.get('estado', 'HABILITADA')
+            estados_validos = dict(Mesa.ESTADOS)
 
 
 
@@ -4803,19 +4644,28 @@ def administrador_mesas(request):
 
                 return redirect('administrador_mesas')
 
+            if estado not in estados_validos:
+                messages.error(request, "El estado indicado para la mesa no es válido.")
+                return redirect('administrador_mesas')
+
+            if estado == 'OCUPADA':
+                messages.error(request, "No es posible crear una mesa manualmente en estado Ocupada sin una atención abierta.")
+                return redirect('administrador_mesas')
+
 
 
             try:
 
-                capacidad = max(1, int(capacidad_raw))
+                capacidad = max(1, min(9999, int(capacidad_raw)))
 
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
 
                 capacidad = 4
 
 
 
-            local_obj = PuntoVenta.objects.filter(id=punto_venta_id, activo=True).first()
+            pv_id_int = _parsear_id_positivo(punto_venta_id)
+            local_obj = PuntoVenta.objects.filter(id=pv_id_int, activo=True).first() if pv_id_int else None
 
             if not local_obj:
 
@@ -4855,19 +4705,23 @@ def administrador_mesas(request):
 
         elif accion == 'modificar':
 
-            mesa_id = request.POST.get('mesa_id')
+            mesa_id = _parsear_id_positivo(request.POST.get('mesa_id'))
+            if mesa_id is None:
+                messages.error(request, "Debes seleccionar una mesa válida.")
+                return redirect('administrador_mesas')
 
-            mesa_obj = get_object_or_404(Mesa, id=mesa_id)
+            mesa_obj = get_object_or_404(Mesa.objects.select_for_update(), id=mesa_id)
 
 
 
             nuevo_identificador = limpiar_texto_seguro(request.POST.get('identificador', ''), max_length=20)
 
-            nuevo_local_id = request.POST.get('punto_venta_id')
+            nuevo_local_id = _parsear_id_positivo(request.POST.get('punto_venta_id'))
 
             nueva_capacidad_raw = request.POST.get('capacidad', '4')
 
             nuevo_estado = request.POST.get('estado', mesa_obj.estado)
+            estados_validos = dict(Mesa.ESTADOS)
 
 
 
@@ -4877,19 +4731,23 @@ def administrador_mesas(request):
 
                 return redirect(f"/administrador/mesas/?local_id={mesa_obj.punto_venta_id}")
 
+            if nuevo_estado not in estados_validos:
+                messages.error(request, "El estado seleccionado para la mesa no es válido.")
+                return redirect(f"/administrador/mesas/?local_id={mesa_obj.punto_venta_id}")
+
 
 
             try:
 
-                nueva_capacidad = max(1, int(nueva_capacidad_raw))
+                nueva_capacidad = max(1, min(9999, int(nueva_capacidad_raw)))
 
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
 
                 nueva_capacidad = mesa_obj.capacidad
 
 
 
-            nuevo_local = PuntoVenta.objects.filter(id=nuevo_local_id, activo=True).first() or mesa_obj.punto_venta
+            nuevo_local = (PuntoVenta.objects.filter(id=nuevo_local_id, activo=True).first() if nuevo_local_id else None) or mesa_obj.punto_venta
 
 
 
@@ -4907,9 +4765,15 @@ def administrador_mesas(request):
 
             cuenta_abierta = Venta.objects.filter(mesa=mesa_obj, estado='ABIERTA').exists()
 
-            if (cuenta_abierta or mesa_obj.estado == 'OCUPADA') and nuevo_estado in ['INACTIVA', 'MANTENIMIENTO']:
+            if nuevo_estado == 'OCUPADA' and mesa_obj.estado != 'OCUPADA' and not cuenta_abierta:
+                messages.error(request, f"Acción denegada: No se puede asignar manualmente el estado 'Ocupada' a la mesa '{mesa_obj.identificador}' sin una atención abierta.")
+                return redirect(f"/administrador/mesas/?local_id={mesa_obj.punto_venta_id}")
 
-                messages.error(request, f"Acción denegada: La mesa '{mesa_obj.identificador}' se encuentra actualmente en atención/consumo con comensales o cuenta abierta. Debe ser cobrada y liberada antes de desactivarla.")
+            if (cuenta_abierta or mesa_obj.estado == 'OCUPADA') and (
+                nuevo_estado != 'OCUPADA' or nuevo_local.id != mesa_obj.punto_venta_id
+            ):
+
+                messages.error(request, f"Acción denegada: La mesa '{mesa_obj.identificador}' se encuentra actualmente en atención/consumo con comensales o cuenta abierta. Debe ser cobrada y liberada antes de cambiar su estado o local.")
 
                 return redirect(f"/administrador/mesas/?local_id={mesa_obj.punto_venta_id}")
 
@@ -4935,11 +4799,18 @@ def administrador_mesas(request):
 
         elif accion == 'toggle_estado':
 
-            mesa_id = request.POST.get('mesa_id')
+            mesa_id = _parsear_id_positivo(request.POST.get('mesa_id'))
+            if mesa_id is None:
+                messages.error(request, "Debes seleccionar una mesa válida.")
+                return redirect('administrador_mesas')
 
-            mesa_obj = get_object_or_404(Mesa, id=mesa_id)
+            mesa_obj = get_object_or_404(Mesa.objects.select_for_update(), id=mesa_id)
 
 
+
+            if mesa_obj.estado in ('OCUPADA', 'RESERVADA') or mesa_obj.ventas.filter(estado='ABIERTA').exists():
+                messages.warning(request, f"No es posible desactivar la mesa '{mesa_obj.identificador}' ni cambiar su estado mientras esté en atención o reservada.")
+                return redirect(f"/administrador/mesas/?local_id={mesa_obj.punto_venta_id}")
 
             if mesa_obj.estado == 'INACTIVA':
 
@@ -4950,14 +4821,6 @@ def administrador_mesas(request):
                 messages.success(request, f"Mesa '{mesa_obj.identificador}' activada y habilitada para atención.")
 
             else:
-
-                cuenta_abierta = Venta.objects.filter(mesa=mesa_obj, estado='ABIERTA').exists()
-
-                if cuenta_abierta:
-
-                    messages.warning(request, f"No es posible desactivar la mesa '{mesa_obj.identificador}' porque tiene una comanda abierta en salón.")
-
-                    return redirect(f"/administrador/mesas/?local_id={mesa_obj.punto_venta_id}")
 
                 mesa_obj.estado = 'INACTIVA'
 
@@ -4973,9 +4836,12 @@ def administrador_mesas(request):
 
         elif accion == 'eliminar':
 
-            mesa_id = request.POST.get('mesa_id')
+            mesa_id = _parsear_id_positivo(request.POST.get('mesa_id'))
+            if mesa_id is None:
+                messages.error(request, "Debes seleccionar una mesa válida.")
+                return redirect('administrador_mesas')
 
-            mesa_obj = get_object_or_404(Mesa, id=mesa_id)
+            mesa_obj = get_object_or_404(Mesa.objects.select_for_update(), id=mesa_id)
 
             local_id = mesa_obj.punto_venta_id
 
@@ -4989,9 +4855,9 @@ def administrador_mesas(request):
 
 
 
-            if tiene_cuenta_abierta:
+            if tiene_cuenta_abierta or mesa_obj.estado in ('OCUPADA', 'RESERVADA'):
 
-                messages.error(request, f"Imposible eliminar la mesa '{mesa_obj.identificador}': Tiene una cuenta activa en consumo.")
+                messages.error(request, f"Imposible eliminar la mesa '{mesa_obj.identificador}': Tiene una cuenta activa en consumo o reserva vigente.")
 
                 return redirect(f"/administrador/mesas/?local_id={local_id}")
 
@@ -5163,14 +5029,11 @@ def administrador_productos(request):
             precio_oferta = None
 
             if en_oferta and precio_oferta_raw:
-
-                try:
-
-                    precio_oferta = max(Decimal('0'), Decimal(precio_oferta_raw.replace('.', '').replace(',', '.')))
-
-                except Exception:
-
-                    precio_oferta = None
+                dec_po = _parsear_decimal_finito(precio_oferta_raw.replace('.', '').replace(',', '.'))
+                if dec_po is None or dec_po < Decimal('0') or dec_po > Decimal('99999999.99'):
+                    messages.error(request, "El precio de oferta debe ser un valor numérico finito válido.")
+                    return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
+                precio_oferta = dec_po
 
             descripcion_oferta = limpiar_texto_seguro(request.POST.get('descripcion_oferta', ''), max_length=120)
 
@@ -5184,40 +5047,36 @@ def administrador_productos(request):
 
 
 
-            try:
+            precio_base = _parsear_decimal_finito(precio_base_raw.replace('.', '').replace(',', '.'))
+            if precio_base is None:
+                messages.error(request, "El precio base debe ser un valor numérico finito válido.")
+                return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
 
-                precio_base = Decimal(precio_base_raw.replace('.', '').replace(',', '.'))
+            if precio_base <= Decimal('0') or precio_base > Decimal('99999999.99'):
 
-            except Exception:
-
-                messages.error(request, "El precio base debe ser un valor numérico válido.")
+                messages.error(request, "El precio base del producto debe ser estrictamente mayor a $0 y hasta $99.999.999 CLP.")
 
                 return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
 
 
 
-            if precio_base <= Decimal('0'):
-
-                messages.error(request, "El precio base del producto debe ser estrictamente mayor a $0 CLP (prevención de fuga de inventario no autorizada).")
-
+            cat_id_int = _parsear_id_positivo(categoria_id)
+            if cat_id_int is None:
+                messages.error(request, "Categoría inválida.")
                 return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
-
-
-
-            cat_obj = get_object_or_404(Categoria, id=categoria_id)
+            cat_obj = get_object_or_404(Categoria, id=cat_id_int)
 
 
 
             tipo_oferta = request.POST.get('tipo_oferta', 'NINGUNA').strip()
 
-            descuento_pct_raw = request.POST.get('descuento_pct', '0').strip()
-
-            try:
-
-                descuento_pct = max(Decimal('0'), min(Decimal('100'), Decimal(descuento_pct_raw)))
-
-            except Exception:
-
+            descuento_pct_raw = request.POST.get('descuento_pct', '0').strip().replace(',', '.')
+            if descuento_pct_raw:
+                descuento_pct = _parsear_decimal_finito(descuento_pct_raw)
+                if descuento_pct is None or descuento_pct < Decimal('0') or descuento_pct > Decimal('100'):
+                    messages.error(request, "El porcentaje de descuento debe ser un valor numérico finito entre 0% y 100%.")
+                    return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
+            else:
                 descuento_pct = Decimal('0')
 
 
@@ -5257,9 +5116,10 @@ def administrador_productos(request):
 
             )
 
-            if puntos_venta_ids:
+            pv_ids_validos = [pid for pid in (_parsear_id_positivo(p) for p in puntos_venta_ids) if pid]
+            if pv_ids_validos:
 
-                prod.puntos_venta.set(PuntoVenta.objects.filter(id__in=puntos_venta_ids))
+                prod.puntos_venta.set(PuntoVenta.objects.filter(id__in=pv_ids_validos))
 
 
 
@@ -5273,7 +5133,10 @@ def administrador_productos(request):
 
         elif accion == 'modificar':
 
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
 
             prod = get_object_or_404(Producto, id=producto_id)
 
@@ -5282,8 +5145,6 @@ def administrador_productos(request):
             nombre = limpiar_texto_seguro(request.POST.get('nombre') or prod.nombre or '', max_length=100)
 
             categoria_id = request.POST.get('categoria_id')
-
-            precio_base_raw = str(request.POST.get('precio_base', prod.precio_base)).strip()
 
             descripcion = limpiar_texto_seguro(request.POST.get('descripcion') or prod.descripcion or '', max_length=250)
 
@@ -5298,14 +5159,11 @@ def administrador_productos(request):
             precio_oferta = None
 
             if en_oferta and precio_oferta_raw:
-
-                try:
-
-                    precio_oferta = max(Decimal('0'), Decimal(precio_oferta_raw.replace('.', '').replace(',', '.')))
-
-                except Exception:
-
-                    precio_oferta = None
+                dec_po = _parsear_decimal_finito(precio_oferta_raw.replace('.', '').replace(',', '.'))
+                if dec_po is None or dec_po < Decimal('0') or dec_po > Decimal('99999999.99'):
+                    messages.error(request, "El precio de oferta debe ser un valor numérico finito válido.")
+                    return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
+                precio_oferta = dec_po
 
             descripcion_oferta = limpiar_texto_seguro(request.POST.get('descripcion_oferta') or prod.descripcion_oferta or '', max_length=120)
 
@@ -5319,18 +5177,16 @@ def administrador_productos(request):
 
 
 
-            try:
-
-                precio_base = Decimal(precio_base_raw.replace('.', '').replace(',', '.'))
-
-                if precio_base <= Decimal('0'):
-
-                    messages.error(request, "El precio base del producto debe ser estrictamente mayor a $0 CLP.")
-
+            if 'precio_base' in request.POST:
+                precio_base_raw = (request.POST.get('precio_base') or '').strip()
+                precio_base = _parsear_decimal_finito(precio_base_raw.replace('.', '').replace(',', '.'))
+                if precio_base is None:
+                    messages.error(request, "El precio base debe ser un valor numérico finito válido.")
                     return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
-
-            except Exception:
-
+                if precio_base <= Decimal('0') or precio_base > Decimal('99999999.99'):
+                    messages.error(request, "El precio base del producto debe ser estrictamente mayor a $0 y hasta $99.999.999 CLP.")
+                    return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
+            else:
                 precio_base = prod.precio_base
 
 
@@ -5357,20 +5213,20 @@ def administrador_productos(request):
 
 
 
-            cat_obj = Categoria.objects.filter(id=categoria_id).first() or prod.categoria
+            cat_id_int = _parsear_id_positivo(categoria_id)
+            cat_obj = (Categoria.objects.filter(id=cat_id_int).first() if cat_id_int else None) or prod.categoria
 
 
 
             tipo_oferta = (request.POST.get('tipo_oferta') or prod.tipo_oferta or 'NINGUNA').strip()
 
-            descuento_pct_raw = str(request.POST.get('descuento_pct', prod.descuento_pct or '0')).strip()
-
-            try:
-
-                descuento_pct = max(Decimal('0'), min(Decimal('100'), Decimal(descuento_pct_raw)))
-
-            except Exception:
-
+            descuento_pct_raw = (request.POST.get('descuento_pct') or '').strip().replace(',', '.')
+            if 'descuento_pct' in request.POST and descuento_pct_raw:
+                descuento_pct = _parsear_decimal_finito(descuento_pct_raw)
+                if descuento_pct is None or descuento_pct < Decimal('0') or descuento_pct > Decimal('100'):
+                    messages.error(request, "El porcentaje de descuento debe ser un valor numérico finito entre 0% y 100%.")
+                    return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
+            else:
                 descuento_pct = prod.descuento_pct
 
 
@@ -5434,9 +5290,10 @@ def administrador_productos(request):
 
 
 
-            if puntos_venta_ids:
+            pv_ids_validos = [pid for pid in (_parsear_id_positivo(p) for p in puntos_venta_ids) if pid]
+            if pv_ids_validos:
 
-                prod.puntos_venta.set(PuntoVenta.objects.filter(id__in=puntos_venta_ids))
+                prod.puntos_venta.set(PuntoVenta.objects.filter(id__in=pv_ids_validos))
 
             else:
 
@@ -5452,7 +5309,12 @@ def administrador_productos(request):
 
         elif accion == 'gestionar_oferta':
 
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                    return JsonResponse({'status': 'error', 'mensaje': 'Identificador de producto inválido.'}, status=400)
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
 
             prod = get_object_or_404(Producto, id=producto_id)
 
@@ -5463,14 +5325,14 @@ def administrador_productos(request):
             precio_oferta = None if en_oferta else prod.precio_oferta
 
             if en_oferta and precio_oferta_raw:
-
-                try:
-
-                    precio_oferta = max(Decimal('0'), Decimal(precio_oferta_raw.replace('.', '').replace(',', '.')))
-
-                except Exception:
-
-                    precio_oferta = None
+                dec_po = _parsear_decimal_finito(precio_oferta_raw.replace('.', '').replace(',', '.'))
+                if dec_po is None or dec_po < Decimal('0') or dec_po > Decimal('99999999.99'):
+                    err_msg = "El precio de oferta debe ser un valor numérico finito válido."
+                    if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                        return JsonResponse({'status': 'error', 'mensaje': err_msg}, status=400)
+                    messages.error(request, err_msg)
+                    return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
+                precio_oferta = dec_po
 
             descripcion_oferta = limpiar_texto_seguro(request.POST.get('descripcion_oferta', ''), max_length=120)
 
@@ -5478,14 +5340,16 @@ def administrador_productos(request):
 
             tipo_oferta = request.POST.get('tipo_oferta', getattr(prod, 'tipo_oferta', 'NINGUNA')).strip()
 
-            descuento_pct_raw = request.POST.get('descuento_pct', '0').strip()
-
-            try:
-
-                descuento_pct = max(Decimal('0'), min(Decimal('100'), Decimal(descuento_pct_raw)))
-
-            except Exception:
-
+            descuento_pct_raw = request.POST.get('descuento_pct', '0').strip().replace(',', '.')
+            if descuento_pct_raw:
+                descuento_pct = _parsear_decimal_finito(descuento_pct_raw)
+                if descuento_pct is None or descuento_pct < Decimal('0') or descuento_pct > Decimal('100'):
+                    err_msg = "El porcentaje de descuento debe ser un valor numérico finito entre 0% y 100%."
+                    if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                        return JsonResponse({'status': 'error', 'mensaje': err_msg}, status=400)
+                    messages.error(request, err_msg)
+                    return redirect(obtener_url_redireccion_segura(request, 'administrador_productos'))
+            else:
                 descuento_pct = Decimal('0')
 
 
@@ -5531,7 +5395,10 @@ def administrador_productos(request):
 
         elif accion == 'toggle_estado':
 
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect('administrador_productos')
 
             prod = get_object_or_404(Producto, id=producto_id)
 
@@ -5549,11 +5416,12 @@ def administrador_productos(request):
 
         elif accion == 'eliminar':
 
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect('administrador_productos')
 
             prod = get_object_or_404(Producto, id=producto_id)
-
-
 
             tiene_ventas = DetalleVenta.objects.filter(producto=prod).exists() or DetallePedido.objects.filter(producto=prod).exists()
 
@@ -5593,13 +5461,23 @@ def administrador_productos(request):
 
     productos_qs = Producto.objects.select_related('categoria').prefetch_related('puntos_venta').order_by('categoria__nombre', 'nombre')
 
-    if cat_filtro_id:
+    cat_filtro_int = _parsear_id_positivo(cat_filtro_id)
+    local_filtro_int = _parsear_id_positivo(local_filtro_id)
+    if cat_filtro_int is not None:
 
-        productos_qs = productos_qs.filter(categoria_id=cat_filtro_id)
+        productos_qs = productos_qs.filter(categoria_id=cat_filtro_int)
 
-    if local_filtro_id:
+    elif cat_filtro_id.strip():
 
-        productos_qs = productos_qs.filter(puntos_venta__id=local_filtro_id)
+        productos_qs = productos_qs.none()
+
+    if local_filtro_int is not None:
+
+        productos_qs = productos_qs.filter(puntos_venta__id=local_filtro_int)
+
+    elif local_filtro_id.strip():
+
+        productos_qs = productos_qs.none()
 
     if busqueda_q:
 
@@ -5619,8 +5497,8 @@ def administrador_productos(request):
         **_contexto_header_admin(locales=locales),
         'productos': productos_qs,
         'categorias': categorias,
-        'cat_filtro_id': int(cat_filtro_id) if cat_filtro_id.isdigit() else None,
-        'local_filtro_id': int(local_filtro_id) if local_filtro_id.isdigit() else None,
+        'cat_filtro_id': cat_filtro_int,
+        'local_filtro_id': local_filtro_int,
         'busqueda_q': busqueda_q,
         'total_productos': total_productos,
         'activos_count': activos_count,
@@ -5652,6 +5530,10 @@ def administrador_menus(request):
     productos_disponibles = Producto.objects.filter(activo=True).select_related('categoria').order_by('categoria__nombre', 'nombre')
 
 
+
+    cartas = Menu.objects.exclude(nombre=Menu.PAUSA_KDS)
+    if request.method == 'POST' and limpiar_texto_seguro(request.POST.get('nombre', ''), max_length=100) == Menu.PAUSA_KDS:
+        return HttpResponse("Nombre reservado para el control de stock.", status=400)
 
     if request.method == 'POST':
 
@@ -5707,7 +5589,7 @@ def administrador_menus(request):
 
             menu_id = request.POST.get('menu_id')
 
-            menu_obj = get_object_or_404(Menu, id=menu_id)
+            menu_obj = get_object_or_404(cartas, id=menu_id)
 
 
 
@@ -5745,13 +5627,11 @@ def administrador_menus(request):
 
 
 
-            if productos_ids:
-
-                menu_obj.productos.set(Producto.objects.filter(id__in=productos_ids))
-
-            else:
-
-                menu_obj.productos.clear()
+            # Los productos pausados no aparecen entre las casillas editables.
+            pausados = menu_obj.productos.filter(activo=False).values('pk')
+            menu_obj.productos.set(Producto.objects.filter(
+                Q(pk__in=productos_ids, activo=True) | Q(pk__in=pausados)
+            ))
 
 
 
@@ -5795,7 +5675,7 @@ def administrador_menus(request):
 
             menu_id = request.POST.get('menu_id')
 
-            menu_obj = get_object_or_404(Menu, id=menu_id)
+            menu_obj = get_object_or_404(cartas, id=menu_id)
 
             menu_obj.activo = not menu_obj.activo
 
@@ -5813,7 +5693,7 @@ def administrador_menus(request):
 
             menu_id = request.POST.get('menu_id')
 
-            menu_obj = get_object_or_404(Menu, id=menu_id)
+            menu_obj = get_object_or_404(cartas, id=menu_id)
 
             nom = menu_obj.nombre
 
@@ -5825,7 +5705,7 @@ def administrador_menus(request):
 
 
 
-    menus_qs = Menu.objects.select_related('punto_venta').prefetch_related('productos__categoria').order_by('punto_venta__id', 'nombre')
+    menus_qs = cartas.select_related('punto_venta').prefetch_related('productos__categoria').order_by('punto_venta__id', 'nombre')
 
 
 
@@ -5899,7 +5779,7 @@ def administrador_gestion(request):
     inactivos_productos = total_productos - activos_productos
 
     # 4. Menús
-    menus_qs = list(Menu.objects.select_related('punto_venta').prefetch_related('productos').all().order_by('punto_venta__id', 'nombre'))
+    menus_qs = list(Menu.objects.exclude(nombre=Menu.PAUSA_KDS).select_related('punto_venta').prefetch_related('productos').all().order_by('punto_venta__id', 'nombre'))
     total_menus = len(menus_qs)
 
     context = {
@@ -5997,10 +5877,11 @@ def administrador_historial(request):
         if fecha_desde else None
     )
     fin_rango = (
-        timezone.make_aware(datetime.datetime.combine(fecha_hasta + datetime.timedelta(days=1), datetime.time.min), tz_local)
-        if fecha_hasta else None
+        None
+        if (not fecha_hasta or fecha_hasta >= datetime.date.max)
+        else timezone.make_aware(datetime.datetime.combine(fecha_hasta + datetime.timedelta(days=1), datetime.time.min), tz_local)
     )
-    local_id_int = int(local_filtro) if (local_filtro.isascii() and local_filtro.isdigit()) else None
+    local_id_int = _parsear_id_positivo(local_filtro)
 
     def _aplicar_rango(qs, campo):
         if inicio_rango is not None:
@@ -6009,7 +5890,7 @@ def administrador_historial(request):
             qs = qs.filter(**{f"{campo}__lt": fin_rango})
         return qs
 
-    limite_fuente = 250
+    limite_fuente = None if busqueda else 250
     cargar_todos = tipo_filtro in ('', 'TODOS')
 
     jornadas_base = _aplicar_rango(Jornada.objects.all(), 'fecha_hora_apertura') if local_id_int is None else Jornada.objects.none()
@@ -6035,7 +5916,10 @@ def administrador_historial(request):
 
     if local_id_int is not None:
         cajas_base = cajas_base.filter(punto_venta_id=local_id_int)
-        traslados_base = traslados_base.filter(punto_venta_destino_id=local_id_int)
+        traslados_base = traslados_base.filter(
+            Q(punto_venta_destino_id=local_id_int) |
+            Q(punto_venta_destino__isnull=True, punto_venta_origen_id=local_id_int)
+        )
         ventas_base = ventas_base.filter(punto_venta_id=local_id_int)
         entregas_base = entregas_base.filter(
             Q(ticket__punto_venta_id=local_id_int)
@@ -6189,10 +6073,14 @@ def administrador_historial(request):
                     'badge_clase': 'badge-status-warning',
                     'icono': 'bi-arrow-left-right text-warning',
                     'titulo': f"Reasignación: {emp_nom}",
-                    'descripcion': f"Traslado desde '{origen_nom}' hacia '{t.punto_venta_destino.nombre}'. Motivo: {t.motivo or 'Operativo'}",
+                    'descripcion': f"Traslado desde '{origen_nom}' hacia '{t.punto_venta_destino.nombre if t.punto_venta_destino_id else 'Sin Asignar'}'. Motivo: {t.motivo or 'Operativo'}",
                     'usuario': autor_nom,
-                    'local': t.punto_venta_destino.nombre,
-                    'local_id': str(t.punto_venta_destino.id),
+                    'local': t.punto_venta_destino.nombre if t.punto_venta_destino_id else origen_nom,
+                    'local_id': (
+                        str(t.punto_venta_destino_id or t.punto_venta_origen_id)
+                        if (t.punto_venta_destino_id or t.punto_venta_origen_id)
+                        else None
+                    ),
                     'fecha_hora': t.fecha_hora,
                     'monto': None,
                     'estado': 'LEÍDA' if t.leida else 'PENDIENTE',
@@ -6380,7 +6268,8 @@ def administrador_historial(request):
     eventos.sort(key=lambda x: x['fecha_hora'], reverse=True)
 
     if local_filtro:
-        eventos = [e for e in eventos if e['local_id'] == local_filtro]
+        local_filtro_cmp = str(local_id_int) if local_id_int is not None else local_filtro
+        eventos = [e for e in eventos if e['local_id'] == local_filtro_cmp]
 
     # Conteo de KPIs globales consistente en SQL sobre la ventana filtrada (independiente de tipo_filtro y límite 250)
     total_jornadas = (
@@ -6645,6 +6534,77 @@ def mesero(request):
             destino = f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}"
             return _responder_operacion_mesa(request, accion, mesa_id, local_actual, destino)
 
+        elif accion == 'tomar_relevo_mesa':
+            es_ajax_rel = (
+                request.headers.get('x-requested-with') == 'XMLHttpRequest'
+                or 'application/json' in request.headers.get('accept', '')
+            )
+            destino_rel = f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}"
+            if not str(mesa_id or '').isascii() or not str(mesa_id or '').isdigit() or len(str(mesa_id)) > 18:
+                err_msg = "Debes seleccionar una mesa válida para tomar el relevo."
+                if es_ajax_rel:
+                    return JsonResponse({'ok': False, 'error': err_msg}, status=400)
+                messages.error(request, err_msg)
+                return redirect(destino_rel)
+            with transaction.atomic():
+                _, caja_rel, error_caja = _validar_jornada_y_caja_abierta_local(local_actual, lock=True)
+                if not caja_rel:
+                    if es_ajax_rel:
+                        return JsonResponse({'ok': False, 'error': error_caja}, status=400)
+                    messages.error(request, error_caja)
+                    return redirect(destino_rel)
+                mesa_rel = Mesa.objects.select_for_update().filter(id=int(mesa_id), punto_venta=local_actual).first()
+                if not mesa_rel:
+                    err_msg = "La mesa solicitada no existe o no pertenece a este local."
+                    if es_ajax_rel:
+                        return JsonResponse({'ok': False, 'error': err_msg}, status=404)
+                    messages.error(request, err_msg)
+                    return redirect(destino_rel)
+                if mesa_rel.estado == 'INACTIVA':
+                    err_msg = f"La mesa {mesa_rel.identificador} se encuentra inactiva o en mantenimiento."
+                    if es_ajax_rel:
+                        return JsonResponse({'ok': False, 'error': err_msg}, status=400)
+                    messages.error(request, err_msg)
+                    return redirect(destino_rel)
+                if mesa_rel.estado == 'RESERVADA' and request.POST.get('confirmar_reserva') not in ('1', 'true', 'True', 'on'):
+                    err_msg = f"La mesa {mesa_rel.identificador} está RESERVADA. Confirma antes de ocuparla."
+                    if es_ajax_rel:
+                        return JsonResponse({'ok': False, 'error': err_msg}, status=400)
+                    messages.warning(request, err_msg)
+                    return redirect(destino_rel)
+                anterior = mesa_rel.mesero_asignado
+                comensales_rel = _parsear_comensales_seguro(request.POST.get('comensales'))
+                if mesa_rel.estado in ('HABILITADA', 'RESERVADA'):
+                    mesa_rel.ocupar(usuario=request.user, comensales=comensales_rel)
+                else:
+                    mesa_rel.mesero_asignado = request.user
+                    if comensales_rel and not mesa_rel.comensales_actuales:
+                        mesa_rel.comensales_actuales = comensales_rel
+                    if not mesa_rel.fecha_ocupacion:
+                        mesa_rel.fecha_ocupacion = timezone.now()
+                    mesa_rel.save(update_fields=['mesero_asignado', 'comensales_actuales', 'fecha_ocupacion'])
+                if anterior and anterior.id != request.user.id:
+                    ant_nom = anterior.get_full_name() or anterior.username
+                    nvo_nom = request.user.get_full_name() or request.user.username
+                    AlertaTraslado.objects.create(
+                        empleado=request.user,
+                        punto_venta_origen=local_actual,
+                        punto_venta_destino=local_actual,
+                        autorizado_por=request.user,
+                        motivo=f"[RELEVO MESA] {mesa_rel.identificador}: {ant_nom} -> {nvo_nom}"[:255],
+                    )
+            msg_rel = f"Ahora estás a cargo de {mesa_rel.identificador}."
+            if es_ajax_rel:
+                return JsonResponse({
+                    'ok': True,
+                    'mesa_id': mesa_rel.id,
+                    'mesero_asignado_id': mesa_rel.mesero_asignado_id,
+                    'mesero_asignado_nombre': request.user.get_full_name() or request.user.username,
+                    'mensaje': msg_rel,
+                })
+            messages.success(request, msg_rel)
+            return redirect(destino_rel)
+
         elif accion == 'reasignar_mesa':
 
             mesa_origen_id = request.POST.get('mesa_origen_id') or mesa_id
@@ -6727,6 +6687,12 @@ def mesero(request):
 
 
 
+                try:
+                    _validar_confirmacion_mesa_ajena(mesa_origen, request.user, request.POST, desde_caja=False)
+                except ValidationError as exc_ajena:
+                    messages.warning(request, exc_ajena.messages[0])
+                    return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
+
                 # Buscar la venta abierta en la mesa de origen
 
                 venta_abierta = Venta.objects.select_for_update().filter(
@@ -6749,12 +6715,31 @@ def mesero(request):
 
 
 
-                # Validar estado inactivo de la mesa destino
+                # Validar estado inactivo o reservado de la mesa destino
 
                 if mesa_destino.estado == 'INACTIVA':
 
                     messages.error(request, f"No es posible reasignar a {mesa_destino.identificador} porque se encuentra deshabilitada o en mantenimiento.")
 
+                    return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
+
+                if mesa_destino.estado == 'RESERVADA':
+
+                    messages.error(request, f"No es posible el traslado: {mesa_destino.identificador} se encuentra RESERVADA.")
+
+                    return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
+
+                comensales_traslado = mesa_origen.comensales_actuales or _parsear_comensales_seguro(request.POST.get('comensales')) or 0
+                if (
+                    comensales_traslado
+                    and mesa_destino.capacidad
+                    and comensales_traslado > mesa_destino.capacidad
+                    and request.POST.get('confirmar_capacidad') not in ('1', 'true', 'True', 'on')
+                ):
+                    messages.warning(
+                        request,
+                        f"Capacidad insuficiente en {mesa_destino.identificador} ({mesa_destino.capacidad} pers. vs {comensales_traslado} comensales). Elige una mesa acorde o confirma el traslado.",
+                    )
                     return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
 
 
@@ -6786,16 +6771,21 @@ def mesero(request):
                 venta_abierta.mesa = mesa_destino
 
                 venta_abierta.save()
+                actualizar_mesa_impresion(venta_abierta)
 
 
 
-                # Actualizar estado de mesa destino a OCUPADA conservando timestamp de inicio (RF17)
+                # Actualizar estado de mesa destino a OCUPADA conservando responsable, comensales y timestamp de inicio (RF17)
 
                 mesa_destino.fecha_ocupacion = mesa_origen.fecha_ocupacion or venta_abierta.fecha_hora
 
                 mesa_destino.estado = 'OCUPADA'
 
-                mesa_destino.save(update_fields=['estado', 'fecha_ocupacion'])
+                mesa_destino.mesero_asignado = mesa_origen.mesero_asignado or request.user
+
+                mesa_destino.comensales_actuales = comensales_traslado
+
+                mesa_destino.save(update_fields=['estado', 'fecha_ocupacion', 'mesero_asignado', 'comensales_actuales'])
 
 
 
@@ -7006,6 +6996,54 @@ def mesero(request):
                     messages.error(request, err_mesa)
                     return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
 
+                # Comprobar el borrador tras bloquear la mesa y antes de procesar precios o stock.
+                venta_abierta = Venta.objects.select_for_update().filter(
+                    mesa=mesa_obj, punto_venta=local_actual, estado='ABIERTA',
+                    fecha_hora__gte=inicio_hoy, fecha_hora__lt=fin_hoy,
+                ).first()
+                venta_esperada = request.POST.get('venta_id')
+                if not venta_esperada:
+                    aviso = "Falta la referencia de la cuenta. Actualiza la pantalla de Mesero y revisa la mesa antes de enviar la comanda."
+                    if es_ajax_req:
+                        return JsonResponse({'ok': False, 'error': aviso, 'cuenta_cambiada': True}, status=409)
+                    return HttpResponse(aviso, status=409, content_type='text/plain; charset=utf-8')
+                if venta_esperada != str(venta_abierta.pk if venta_abierta else 0):
+                    error_cuenta = "La cuenta de la mesa cambió o ya se cerró. No se envió la comanda. Revisa la mesa antes de volver a pedir."
+                    if es_ajax_req:
+                        return JsonResponse({'ok': False, 'error': error_cuenta, 'cuenta_cambiada': True}, status=409)
+                    messages.error(request, error_cuenta)
+                    return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
+
+                if mesa_obj.estado == 'RESERVADA' and request.POST.get('confirmar_reserva') not in ('1', 'true', 'True', 'on'):
+                    err_res = f"La mesa {mesa_obj.identificador} figura como RESERVADA. Confirma si deseas sentar a los comensales de la reserva."
+                    if es_ajax_req:
+                        return JsonResponse({'ok': False, 'error': err_res, 'requiere_confirmacion': 'reserva'}, status=409)
+                    messages.warning(request, err_res)
+                    return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
+
+                try:
+                    _validar_confirmacion_mesa_ajena(mesa_obj, request.user, request.POST, desde_caja=False)
+                except ValidationError as exc_ajena:
+                    err_ajena = exc_ajena.messages[0]
+                    if es_ajax_req:
+                        return JsonResponse({'ok': False, 'error': err_ajena, 'requiere_confirmacion': 'otro_mesero'}, status=409)
+                    messages.warning(request, err_ajena)
+                    return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
+
+                comensales_req = _parsear_comensales_seguro(request.POST.get('comensales'))
+                if (
+                    comensales_req
+                    and mesa_obj.capacidad
+                    and comensales_req > mesa_obj.capacidad
+                    and mesa_obj.estado in ('HABILITADA', 'RESERVADA')
+                    and request.POST.get('confirmar_capacidad') not in ('1', 'true', 'True', 'on')
+                ):
+                    err_cap = f"La {mesa_obj.identificador} tiene capacidad para {mesa_obj.capacidad} personas (seleccionaste {comensales_req}). Elige una mesa acorde o confirma."
+                    if es_ajax_req:
+                        return JsonResponse({'ok': False, 'error': err_cap, 'requiere_confirmacion': 'capacidad'}, status=409)
+                    messages.warning(request, err_cap)
+                    return redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
+
 
 
                 es_autorizado_precio = (
@@ -7154,22 +7192,6 @@ def mesero(request):
 
                 # Regla de Cuenta Abierta: Si la mesa ya tiene una venta ABIERTA hoy, acumular preservando abonos parciales
 
-                venta_abierta = Venta.objects.select_for_update().filter(
-
-                    mesa=mesa_obj,
-
-                    punto_venta=local_actual,
-
-                    estado='ABIERTA',
-
-                    fecha_hora__gte=inicio_hoy,
-
-                    fecha_hora__lt=fin_hoy
-
-                ).first()
-
-
-
                 if venta_abierta:
 
                     if not venta_abierta.caja or venta_abierta.caja.estado != 'ABIERTA':
@@ -7216,21 +7238,46 @@ def mesero(request):
 
                 if mesa_obj:
 
-                    if mesa_obj.estado == 'HABILITADA':
+                    modo_atencion = request.POST.get('modo_atencion', '')
+                    anterior_mesero = mesa_obj.mesero_asignado
+                    nuevo_mesero = (
+                        request.user
+                        if (mesa_obj.mesero_asignado is None or modo_atencion == 'relevo')
+                        else mesa_obj.mesero_asignado
+                    )
 
-                        mesa_obj.ocupar()
+                    if mesa_obj.estado in ('HABILITADA', 'RESERVADA'):
 
-                    elif mesa_obj.estado != 'OCUPADA':
+                        mesa_obj.ocupar(usuario=nuevo_mesero, comensales=comensales_req)
 
-                        mesa_obj.estado = 'OCUPADA'
+                    else:
 
-                        mesa_obj.save(update_fields=['estado'])
+                        campos_mesa = []
+                        if mesa_obj.estado != 'OCUPADA':
+                            mesa_obj.estado = 'OCUPADA'
+                            campos_mesa.append('estado')
+                        if not mesa_obj.fecha_ocupacion:
+                            mesa_obj.fecha_ocupacion = timezone.now()
+                            campos_mesa.append('fecha_ocupacion')
+                        if nuevo_mesero != mesa_obj.mesero_asignado:
+                            mesa_obj.mesero_asignado = nuevo_mesero
+                            campos_mesa.append('mesero_asignado')
+                        if comensales_req and not mesa_obj.comensales_actuales:
+                            mesa_obj.comensales_actuales = comensales_req
+                            campos_mesa.append('comensales_actuales')
+                        if campos_mesa:
+                            mesa_obj.save(update_fields=campos_mesa)
 
-                    elif not mesa_obj.fecha_ocupacion:
-
-                        mesa_obj.fecha_ocupacion = timezone.now()
-
-                        mesa_obj.save(update_fields=['fecha_ocupacion'])
+                    if modo_atencion == 'relevo' and anterior_mesero and anterior_mesero.id != request.user.id:
+                        ant_nom = anterior_mesero.get_full_name() or anterior_mesero.username
+                        nvo_nom = request.user.get_full_name() or request.user.username
+                        AlertaTraslado.objects.create(
+                            empleado=request.user,
+                            punto_venta_origen=local_actual,
+                            punto_venta_destino=local_actual,
+                            autorizado_por=request.user,
+                            motivo=f"[RELEVO MESA] {mesa_obj.identificador}: {ant_nom} -> {nvo_nom}"[:255],
+                        )
 
 
 
@@ -7280,12 +7327,6 @@ def mesero(request):
 
 
 
-                    nota_item = it['nota']
-
-                    if calc['motivo']:
-
-                        nota_item = f"{nota_item} [{calc['motivo']}]".strip()
-
                     DetallePedido.objects.create(
 
                         pedido=nuevo_pedido,
@@ -7294,7 +7335,7 @@ def mesero(request):
 
                         cantidad=calc['cantidad'],
 
-                        observaciones=nota_item
+                        observaciones=it['nota']
 
                     )
 
@@ -7339,7 +7380,7 @@ def mesero(request):
 
             if es_ajax_req:
 
-                respuesta_post_tx = JsonResponse({
+                respuesta_post_tx = {
 
                     'ok': True,
 
@@ -7359,7 +7400,7 @@ def mesero(request):
 
                     'mensaje': msg_ok,
 
-                })
+                }
 
             else:
 
@@ -7367,15 +7408,28 @@ def mesero(request):
 
                 respuesta_post_tx = redirect(f"/mesero/?local_id={local_actual.id}&mesero_id={mesero_activo.id if mesero_activo else ''}")
 
-            despachar_impresiones_tickets(tickets_pendientes_tcp, usuario_emisor=request.user)
-            if respuesta_post_tx is not None:
-                return respuesta_post_tx
+            return _despachar_y_responder(request, tickets_pendientes_tcp, respuesta_post_tx)
 
 
 
     # Mesas del local
 
-    mesas = list(Mesa.objects.filter(punto_venta=local_actual).order_by('id'))
+    mesas = list(Mesa.objects.filter(punto_venta=local_actual).select_related('mesero_asignado').order_by('id'))
+    mesas_data = {}
+    for m in mesas:
+        m_asignado_nom = (m.mesero_asignado.get_full_name() or m.mesero_asignado.username) if m.mesero_asignado else ''
+        m.es_mia = bool(m.mesero_asignado_id and m.mesero_asignado_id == request.user.id)
+        m.mesero_asignado_nombre = m_asignado_nom
+        mesas_data[str(m.id)] = {
+            'id': m.id,
+            'identificador': m.identificador,
+            'capacidad': m.capacidad,
+            'estado': m.estado,
+            'mesero_asignado_id': m.mesero_asignado_id,
+            'mesero_asignado_nombre': m_asignado_nom,
+            'es_mia': m.es_mia,
+            'comensales_actuales': m.comensales_actuales or 0,
+        }
 
     total_mesas = len(mesas)
 
@@ -7456,6 +7510,7 @@ def mesero(request):
             duracion_min = max(0.0, round(delta_seg / 60.0, 1))
         cuentas_abiertas_data[str(va.mesa.id)] = {
             'venta_id': va.id,
+            'moneda_fisica': cuenta_moneda_fisica(va),
             'mesa_id': va.mesa.id,
             'mesa_identificador': va.mesa.identificador,
             'cajero_nombre': va.cajero.get_full_name() or va.cajero.username,
@@ -7493,14 +7548,14 @@ def mesero(request):
         venta__caja__jornada__estado='CERRADA'
 
     ).select_related('venta__mesa').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria')))
-    pedidos_listos = list(pedidos_listos)
+    pedidos_listos = list(pedidos_listos.exclude(_pedido_de_ocupacion_anterior()))
     claves_leidas = _claves_avisos_leidos(request.user, pedidos_listos)
     pedidos_listos_filtrados = []
     for p in pedidos_listos:
         estaciones = _estaciones_listas(p)
-        keys_pendientes = [f"{p.id}:{e}" for e in estaciones if f"{p.id}:{e}" not in claves_leidas]
-        if keys_pendientes:
-            p.avisos_listos_keys = ",".join(keys_pendientes)
+        p.estaciones_pendientes = [e for e in estaciones if f"{p.id}:{e}" not in claves_leidas]
+        if p.estaciones_pendientes:
+            p.avisos_listos_keys = ",".join(f"{p.id}:{e}" for e in p.estaciones_pendientes)
             pedidos_listos_filtrados.append(p)
     pedidos_listos = pedidos_listos_filtrados
 
@@ -7528,11 +7583,11 @@ def mesero(request):
 
         venta__caja__jornada__estado='CERRADA'
 
-    ).select_related('venta__mesa', 'venta__cajero').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto'))).order_by('-creado_en')
+    ).select_related('venta__mesa', 'venta__cajero').prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria'))).order_by('-creado_en')
 
 
 
-    for pa in pedidos_activos_salon:
+    for pa in pedidos_activos_salon.exclude(_pedido_de_ocupacion_anterior()):
 
         m_key = str(pa.venta.mesa_id)
 
@@ -7547,6 +7602,7 @@ def mesero(request):
             'codigo': f"COM-{pa.id:04d}",
 
             'estado': pa.estado,
+            'estaciones_listas': _estaciones_listas(pa),
 
             'estado_display': pa.get_estado_display(),
 
@@ -7597,6 +7653,7 @@ def mesero(request):
 
         "cuentas_abiertas_data": cuentas_abiertas_data,
         "cuentas_abiertas_json": json.dumps(cuentas_abiertas_data),
+        "mesas_data": mesas_data,
         "pedidos_mesa_activos_data": pedidos_mesa_activos_data,
         "pedidos_mesa_activos_json": json.dumps(pedidos_mesa_activos_data),
 
@@ -7728,6 +7785,7 @@ def _preparar_datos_kds_estacion(request, estacion):
             'es_mesa': bool(ped.venta.mesa),
             'cajero': ped.venta.cajero.get_full_name() or ped.venta.cajero.username,
             'hora_creacion': tiempo_creacion.strftime('%H:%M'),
+            'creado_iso': tiempo_creacion.isoformat(),
             'minutos_transcurridos': minutos,
             'es_demorado': minutos >= 15,
             'observaciones': ped.observaciones or '',
@@ -7745,6 +7803,14 @@ def _preparar_datos_kds_estacion(request, estacion):
         **{estado_field: 'ENTREGADO'},
     ).select_related('venta__mesa').prefetch_related('detalles__producto__categoria').order_by('-actualizado_en')
 
+    # Una tarjeta también puede desaparecer por entrega, antigüedad o cambio de local.
+    # Solo una cancelación confirmada debe detener la preparación.
+    anulados_ids = Pedido.objects.filter(
+        venta__punto_venta=local_actual,
+        actualizado_en__gte=hace_4_horas,
+        **{estado_field: 'CANCELADO'},
+    ).values_list('pk', flat=True)
+
     ultimos_entregados = list(islice((
         p for p in entregados_qs.iterator(chunk_size=32)
         if estacion in p.get_estaciones_activas()
@@ -7759,9 +7825,11 @@ def _preparar_datos_kds_estacion(request, estacion):
         'total_listos': total_listos,
         'total_cola': len(pedidos_data),
         'ultimos_entregados': ultimos_entregados,
+        'anulados_ids': list(anulados_ids),
         'catalogo_stock': _obtener_catalogo_stock_estacion(local_actual, estacion),
         'hoy_str': hoy.strftime("%d/%m/%Y"),
         'ahora_hora_str': ahora_dt.strftime("%H:%M"),
+        'ahora_iso': ahora_dt.isoformat(),
         'en_horario': en_horario,
     }
     return context, None
@@ -7952,6 +8020,8 @@ def cambiar_estado_pedido(request):
                 estaciones_activas = pedido.get_estaciones_activas()
 
                 usa_estacion = estacion in ('COCINA', 'BARRA') and estacion in estaciones_activas
+                if nuevo_estado == 'ENTREGADO' and request.POST.get('estacion') and not usa_estacion:
+                    raise ValidationError("La estación indicada no corresponde a esta comanda.")
 
                 ahora = timezone.now()
 
@@ -7984,12 +8054,6 @@ def cambiar_estado_pedido(request):
                         else:
 
                             pedido.tickets.filter(tipo_destino=estacion, estado='EMITIDO').update(estado='EN_PROCESO')
-
-                    elif nuevo_estado == 'LISTO':
-
-                        if not pedido.fecha_listo:
-
-                            pedido.fecha_listo = ahora
 
                     elif nuevo_estado in ('CANCELADO', 'ENTREGADO'):
 
@@ -8182,6 +8246,7 @@ def cambiar_estado_pedido(request):
                 'pedido_id': pedido.id,
 
                 'estacion': estacion if usa_estacion else 'TODAS',
+                'estado_global': pedido.estado,
 
                 'nuevo_estado': nuevo_estado,
 
@@ -8258,7 +8323,7 @@ def anular_venta(request, venta_id):
 
             messages.error(request, "Debe especificar un motivo detallado para la anulación (mínimo 5 caracteres).")
 
-            return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+            return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
 
 
 
@@ -8282,12 +8347,31 @@ def anular_venta(request, venta_id):
             )
             if not sup_ok:
                 messages.error(request, err_sup)
-                return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+                return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
             autorizado_por = sup_ok
 
 
 
         with transaction.atomic():
+            meta_venta = (
+                Venta.objects.filter(id=venta_id)
+                .values('id', 'caja_id', 'caja__jornada_id', 'mesa_id', 'venta_origen_id')
+                .first()
+            )
+            if not meta_venta:
+                messages.error(request, f"La venta #{venta_id} no fue encontrada en el sistema.")
+                return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
+
+            if meta_venta['caja__jornada_id']:
+                Jornada.objects.select_for_update().filter(pk=meta_venta['caja__jornada_id']).first()
+            if meta_venta['caja_id']:
+                Caja.objects.select_for_update().filter(pk=meta_venta['caja_id']).first()
+            mesa_locked = None
+            if meta_venta['mesa_id']:
+                mesa_locked = Mesa.objects.select_for_update().filter(pk=meta_venta['mesa_id']).first()
+            if meta_venta['venta_origen_id'] and meta_venta['venta_origen_id'] != meta_venta['id']:
+                for vid in sorted({meta_venta['id'], meta_venta['venta_origen_id']}):
+                    Venta.objects.select_for_update().filter(pk=vid).first()
 
             venta = Venta.objects.select_for_update().filter(id=venta_id).first()
 
@@ -8295,7 +8379,7 @@ def anular_venta(request, venta_id):
 
                 messages.error(request, f"La venta #{venta_id} no fue encontrada en el sistema.")
 
-                return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+                return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
 
             if not validar_acceso_rls_local(request, venta.punto_venta):
 
@@ -8307,13 +8391,18 @@ def anular_venta(request, venta_id):
 
                 messages.warning(request, f"La venta #{venta.id} ya se encontraba anulada.")
 
-                return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+                return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
 
 
 
-            # Blindaje Anti-Fraude: Cajas y Jornadas cerradas son inmutables
+            estado_esperado = request.POST.get('estado_esperado')
+            if estado_esperado and venta.estado != estado_esperado:
+                messages.error(request, "La cuenta cambió de estado. Revísala antes de anular.")
+                return redirect(_ruta_monitor_pos(request))
 
-            if venta.caja and venta.caja.estado == 'CERRADA':
+            # Blindaje Anti-Fraude: Cajas cerradas (para ventas ya pagadas) y Jornadas cerradas son inmutables
+
+            if venta.estado != 'ABIERTA' and venta.caja and venta.caja.estado == 'CERRADA':
 
                 messages.error(
 
@@ -8325,7 +8414,7 @@ def anular_venta(request, venta_id):
 
                 )
 
-                return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+                return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
 
 
 
@@ -8341,15 +8430,17 @@ def anular_venta(request, venta_id):
 
                 )
 
-                return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+                return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
 
-            # Guard Split Bill: bloquear anulación de cuenta padre si tiene abonos parciales activos
-            if venta.abonos_parciales.filter(estado='PAGADA').exists():
+            # En una mesa abierta se revierte cada abono para restaurar el saldo.
+            # Una vez liquidada se anula primero el saldo final y después los abonos.
+            abonos_vigentes = list(venta.abonos_parciales.filter(estado='PAGADA').values_list('pk', flat=True))
+            if venta.estado == 'ABIERTA' and abonos_vigentes:
                 messages.error(
                     request,
                     f"Acción denegada: La cuenta #{venta.id} tiene abonos parciales pagados asociados. Anule primero los abonos parciales vigentes."
                 )
-                return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+                return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
 
             # Si se anula un abono parcial, bloquear si su cuenta origen ya fue liquidada; si sigue ABIERTA, restaurar saldo
             if venta.venta_origen_id:
@@ -8359,7 +8450,7 @@ def anular_venta(request, venta_id):
                         request,
                         f"Acción denegada: La cuenta origen #{venta_origen.id} ya fue liquidada y cerrada. Anule primero la cuenta origen si la caja continúa abierta."
                     )
-                    return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+                    return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
                 if venta_origen and venta_origen.estado == 'ABIERTA':
                     monto_abono_consumo = min(venta.get_subtotal_consumo(), venta_origen.monto_abonado_parcial)
                     saldo = venta_origen.get_subtotal_consumo() + monto_abono_consumo
@@ -8369,17 +8460,26 @@ def anular_venta(request, venta_id):
 
 
 
-            tiene_entregados = venta.pedidos.filter(estado='ENTREGADO').exists() or Entrega.objects.filter(pedido__venta=venta).exists()
+            tiene_entregados = (
+                venta.pedidos.filter(
+                    Q(estado='ENTREGADO') | Q(estado_cocina='ENTREGADO') | Q(estado_barra='ENTREGADO')
+                ).exists()
+                or Entrega.objects.filter(pedido__venta=venta).exists()
+            )
 
             alerta_merma_tag = " [ALERTA DE MERMA/FRAUDE: ALIMENTOS YA ENTREGADOS AL CLIENTE]" if tiene_entregados else ""
 
 
 
             monto_previo = venta.total
+            era_abierta = venta.estado == 'ABIERTA'
 
             venta.estado = 'ANULADA'
 
             venta.save()
+            if abonos_vigentes:
+                referencias = ', '.join(f'#{pk}' for pk in abonos_vigentes)
+                messages.warning(request, f'Se anuló el saldo final. Aún debe anular los abonos {referencias}.')
             ConsumoHuesped.objects.filter(
                 Q(venta=venta) | Q(venta__isnull=True, ticket__venta=venta)
                 | Q(venta__isnull=True, ticket__pedido__venta=venta)
@@ -8400,7 +8500,11 @@ def anular_venta(request, venta_id):
             for ped_an in pedidos_asociados:
 
                 ped_an.estado = 'CANCELADO'
-                campos_estacion = ['estado_' + e.lower() for e in ped_an.get_estaciones_activas()]
+                campos_estacion = [
+                    'estado_' + e.lower()
+                    for e in ped_an.get_estaciones_activas()
+                    if getattr(ped_an, 'estado_' + e.lower()) != 'ENTREGADO'
+                ]
                 for campo in campos_estacion:
                     setattr(ped_an, campo, 'CANCELADO')
 
@@ -8414,19 +8518,16 @@ def anular_venta(request, venta_id):
 
             # Si estaba ligada a una mesa, liberar mesa si no quedan otras ventas abiertas
 
-            if venta.mesa:
-
-                otras_activas = Venta.objects.filter(mesa=venta.mesa, estado='ABIERTA').exclude(id=venta.id).exists()
-
-                if not otras_activas:
-
-                    mesa = Mesa.objects.select_for_update().get(id=venta.mesa.id)
-
+            if venta.mesa_id and not venta.venta_origen_id:
+                mesa = mesa_locked if (mesa_locked and mesa_locked.id == venta.mesa_id) else Mesa.objects.select_for_update().get(id=venta.mesa_id)
+                ocupacion_posterior = not era_abierta and mesa.fecha_ocupacion and mesa.fecha_ocupacion > venta.fecha_hora
+                if (mesa.estado == 'OCUPADA' and not ocupacion_posterior
+                        and not Venta.objects.filter(mesa=mesa, estado='ABIERTA').exists()):
                     mesa.estado = 'HABILITADA'
-
                     mesa.fecha_ocupacion = None
-
-                    mesa.save(update_fields=['estado', 'fecha_ocupacion'])
+                    mesa.mesero_asignado = None
+                    mesa.comensales_actuales = 0
+                    mesa.save(update_fields=['estado', 'fecha_ocupacion', 'mesero_asignado', 'comensales_actuales'])
 
 
 
@@ -8468,11 +8569,11 @@ def anular_venta(request, venta_id):
 
             )
 
-            return redirect(obtener_url_redireccion_segura(request, 'vendedor'))
+            return redirect(obtener_url_redireccion_segura(request, _ruta_monitor_pos(request)))
 
 
 
-    return redirect('vendedor')
+    return redirect(_ruta_monitor_pos(request))
 
 
 
@@ -9225,14 +9326,59 @@ def administrador_convenios(request):
 
 # ==============================================================================
 
-def _parsear_parametros_campana(post_data, pct_default='0'):
-    """Extrae y valida de forma segura los parámetros numéricos de una OfertaTemporada."""
-    return {
-        'descuento_porcentaje': min(max(Decimal(post_data.get('descuento_porcentaje', pct_default) or '0'), Decimal('0')), Decimal('100')),
-        'monto_minimo_compra': max(Decimal('0'), Decimal(post_data.get('monto_minimo_compra', '0') or '0')),
-        'tope_descuento_clp': max(Decimal('0'), Decimal(post_data.get('tope_descuento_clp', '0') or '0')),
-        'limite_usos': max(0, int(post_data.get('limite_usos', '0') or '0')),
-    }
+def _guardar_campana(datos, oferta):
+    oferta.nombre = limpiar_texto_seguro(datos.get('nombre', oferta.nombre), max_length=100)
+    oferta.descripcion = limpiar_texto_seguro(datos.get('descripcion', ''), max_length=250)
+    oferta.banco_convenio = limpiar_texto_seguro(datos.get('banco_convenio', ''), max_length=100)
+    oferta.tipo_campana = datos.get('tipo_campana', oferta.tipo_campana)
+    oferta.medio_pago_requerido = datos.get('medio_pago_requerido', oferta.medio_pago_requerido)
+    oferta.activa = datos.get('activa') == 'on'
+    for campo in ('categoria_aplicable', 'producto_especifico'):
+        if campo in datos:
+            raw_fk = (datos.get(campo) or '').strip()
+            if not raw_fk:
+                setattr(oferta, campo + '_id', None)
+            else:
+                fk_id = _parsear_id_positivo(raw_fk)
+                if fk_id is None:
+                    raise ValidationError("Categoría o producto de campaña inválido.")
+                setattr(oferta, campo + '_id', fk_id)
+    for campo in ('fecha_inicio', 'fecha_fin', 'hora_inicio', 'hora_fin'):
+        if campo in datos:
+            setattr(oferta, campo, datos[campo] or None)
+    dias = datos.get('dias_aplicables', oferta.dias_aplicables).upper().replace(';', ',')
+    dias = list(dict.fromkeys(d.strip() for d in dias.split(',') if d.strip()))
+    if dias != ['TODOS'] and not set(dias) <= {'LUN', 'MAR', 'MIE', 'JUE', 'VIE', 'SAB', 'DOM'}:
+        raise ValidationError("Días de campaña inválidos.")
+    oferta.dias_aplicables = ','.join(dias) or 'TODOS'
+    for campo in ('descuento_porcentaje', 'monto_minimo_compra', 'tope_descuento_clp', 'precio_segunda_unidad'):
+        if campo in datos and datos[campo]:
+            valor = _parsear_decimal_finito(datos[campo])
+            if valor is None or valor < 0 or valor > 99999999:
+                raise ValidationError("Monto o porcentaje de campaña inválido.")
+            setattr(oferta, campo, valor)
+        elif campo in datos:
+            setattr(oferta, campo, None if campo == 'precio_segunda_unidad' else Decimal('0'))
+    limite_raw = str(datos.get('limite_usos', oferta.limite_usos) or '0').strip()
+    if not (limite_raw.isascii() and limite_raw.isdigit() and len(limite_raw) <= 9):
+        raise ValidationError("El límite de usos debe ser un entero positivo válido.")
+    oferta.limite_usos = int(limite_raw)
+    if oferta.tipo_campana == 'SEGUNDA_UNIDAD':
+        if oferta.precio_segunda_unidad is None:
+            raise ValidationError("Ingresa el precio de la segunda unidad.")
+        oferta.descuento_porcentaje = Decimal('0')
+    else:
+        oferta.precio_segunda_unidad = None
+        if not 0 < oferta.descuento_porcentaje <= 100:
+            raise ValidationError("El descuento debe ser mayor que cero y hasta 100%.")
+    oferta.full_clean()
+    if oferta.fecha_inicio > oferta.fecha_fin:
+        raise ValidationError("El término de la campaña debe ser posterior o igual a su inicio.")
+    if oferta.tipo_campana == 'HAPPY_HOUR' and (
+        not oferta.hora_inicio or not oferta.hora_fin or oferta.hora_inicio == oferta.hora_fin
+    ):
+        raise ValidationError("Happy Hour requiere hora de inicio y término diferentes.")
+    oferta.save()
 
 
 @requiere_rol(['ADMINISTRADOR'])
@@ -9250,95 +9396,31 @@ def administrador_ofertas_temporada(request):
     if request.method == 'POST':
         accion = request.POST.get('accion')
 
-        # 1. Crear Campaña de Temporada / Medio de Pago
-        if accion == 'crear':
-            nombre = limpiar_texto_seguro(request.POST.get('nombre', ''), max_length=100)
-            descripcion = limpiar_texto_seguro(request.POST.get('descripcion', ''), max_length=250)
-            tipo_campana = request.POST.get('tipo_campana', 'GENERAL')
+        if accion in ('crear', 'editar_campana'):
+            if accion == 'crear':
+                oferta = OfertaTemporada(fecha_inicio=timezone.localdate())
+            else:
+                oferta_id = _parsear_id_positivo(request.POST.get('oferta_id'))
+                if oferta_id is None:
+                    messages.error(request, "Identificador de campaña inválido.")
+                    return redirect('administrador_ofertas_temporada')
+                oferta = get_object_or_404(OfertaTemporada, id=oferta_id)
             try:
-                params_campana = _parsear_parametros_campana(request.POST)
-            except (InvalidOperation, ValueError, TypeError):
+                _guardar_campana(request.POST, oferta)
+            except ValidationError as exc:
+                messages.error(request, ' '.join(exc.messages))
+            except (InvalidOperation, ValueError, TypeError, OverflowError):
                 messages.error(request, "Los valores numéricos de la campaña son inválidos.")
-                return redirect('administrador_ofertas_temporada')
-            descuento_porcentaje = params_campana['descuento_porcentaje']
-            monto_minimo_compra = params_campana['monto_minimo_compra']
-            tope_descuento_clp = params_campana['tope_descuento_clp']
-            limite_usos = params_campana['limite_usos']
-            medio_pago_requerido = request.POST.get('medio_pago_requerido', 'TODOS')
-            banco_convenio = limpiar_texto_seguro(request.POST.get('banco_convenio', ''), max_length=100)
-            fecha_inicio = request.POST.get('fecha_inicio') or timezone.localdate()
-            fecha_fin = request.POST.get('fecha_fin')
-            activa = request.POST.get('activa') == 'on'
-
-            cat_id = request.POST.get('categoria_aplicable')
-            categoria_obj = Categoria.objects.filter(id=cat_id).first() if cat_id else None
-
-            if not nombre:
-                messages.error(request, "Debe ingresar un nombre para la campaña.")
-                return redirect('administrador_ofertas_temporada')
-
-            if not fecha_fin:
-                messages.error(request, "Debe especificar la fecha de término de la campaña.")
-                return redirect('administrador_ofertas_temporada')
-
-            prod_esp_id = request.POST.get('producto_especifico')
-            producto_especifico_obj = Producto.objects.filter(id=prod_esp_id).first() if prod_esp_id else None
-
-            OfertaTemporada.objects.create(
-                nombre=nombre,
-                descripcion=descripcion,
-                tipo_campana=tipo_campana,
-                descuento_porcentaje=descuento_porcentaje,
-                medio_pago_requerido=medio_pago_requerido,
-                banco_convenio=banco_convenio,
-                monto_minimo_compra=monto_minimo_compra,
-                tope_descuento_clp=tope_descuento_clp,
-                limite_usos=limite_usos,
-                fecha_inicio=fecha_inicio,
-                fecha_fin=fecha_fin,
-                activa=activa,
-                categoria_aplicable=categoria_obj,
-                producto_especifico=producto_especifico_obj
-            )
-            messages.success(request, f"Campaña '{nombre}' creada y configurada exitosamente.")
-            return redirect('administrador_ofertas_temporada')
-
-        # 2. Editar Campaña
-        elif accion == 'editar_campana':
-            oferta_id = request.POST.get('oferta_id')
-            o = get_object_or_404(OfertaTemporada, id=oferta_id)
-            o.nombre = limpiar_texto_seguro(request.POST.get('nombre', o.nombre), max_length=100) or o.nombre
-            o.descripcion = limpiar_texto_seguro(request.POST.get('descripcion', ''), max_length=250)
-            o.tipo_campana = request.POST.get('tipo_campana', o.tipo_campana)
-            try:
-                params_campana = _parsear_parametros_campana(request.POST, pct_default=str(o.descuento_porcentaje))
-            except (InvalidOperation, ValueError, TypeError):
-                messages.error(request, "Los valores numéricos de la campaña son inválidos.")
-                return redirect('administrador_ofertas_temporada')
-            o.descuento_porcentaje = params_campana['descuento_porcentaje']
-            o.monto_minimo_compra = params_campana['monto_minimo_compra']
-            o.tope_descuento_clp = params_campana['tope_descuento_clp']
-            o.limite_usos = params_campana['limite_usos']
-            o.medio_pago_requerido = request.POST.get('medio_pago_requerido', o.medio_pago_requerido)
-            o.banco_convenio = limpiar_texto_seguro(request.POST.get('banco_convenio', ''), max_length=100)
-            if request.POST.get('fecha_inicio'):
-                o.fecha_inicio = request.POST.get('fecha_inicio')
-            if request.POST.get('fecha_fin'):
-                o.fecha_fin = request.POST.get('fecha_fin')
-            o.activa = request.POST.get('activa') == 'on'
-
-            cat_id = request.POST.get('categoria_aplicable')
-            o.categoria_aplicable = Categoria.objects.filter(id=cat_id).first() if cat_id else None
-            prod_esp_id = request.POST.get('producto_especifico')
-            o.producto_especifico = Producto.objects.filter(id=prod_esp_id).first() if prod_esp_id else None
-
-            o.save()
-            messages.success(request, f"Campaña '{o.nombre}' actualizada exitosamente.")
+            else:
+                messages.success(request, f"Campaña '{oferta.nombre}' guardada correctamente.")
             return redirect('administrador_ofertas_temporada')
 
         # 3. Eliminar Campaña Permanentemente
         elif accion == 'eliminar_campana':
-            oferta_id = request.POST.get('oferta_id')
+            oferta_id = _parsear_id_positivo(request.POST.get('oferta_id'))
+            if oferta_id is None:
+                messages.error(request, "Identificador de campaña inválido.")
+                return redirect('administrador_ofertas_temporada')
             o = get_object_or_404(OfertaTemporada, id=oferta_id)
             nom = o.nombre
             o.delete()
@@ -9347,7 +9429,10 @@ def administrador_ofertas_temporada(request):
 
         # 4. Toggle Pausar/Activar Campaña
         elif accion == 'toggle':
-            oferta_id = request.POST.get('oferta_id')
+            oferta_id = _parsear_id_positivo(request.POST.get('oferta_id'))
+            if oferta_id is None:
+                messages.error(request, "Identificador de campaña inválido.")
+                return redirect('administrador_ofertas_temporada')
             o = get_object_or_404(OfertaTemporada, id=oferta_id)
             o.activa = not o.activa
             o.save(update_fields=['activa'])
@@ -9357,26 +9442,40 @@ def administrador_ofertas_temporada(request):
 
         # 5. Guardar / Editar Promoción de Producto (2da Unidad $X, 2x1, 3x2, % Dto)
         elif accion == 'guardar_promo_producto':
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect('administrador_ofertas_temporada')
             prod = get_object_or_404(Producto, id=producto_id)
             tipo_oferta = request.POST.get('tipo_oferta', 'SEGUNDA_1')
-            precio_oferta_raw = request.POST.get('precio_oferta')
-            descuento_pct_raw = request.POST.get('descuento_pct', '0')
-            limite_ticket_raw = request.POST.get('limite_oferta_por_ticket', '0')
+            precio_oferta_raw = (request.POST.get('precio_oferta') or '').strip()
+            descuento_pct_raw = (request.POST.get('descuento_pct') or '').strip()
+            limite_ticket_raw = (request.POST.get('limite_oferta_por_ticket') or '0').strip() or '0'
             descripcion_oferta = limpiar_texto_seguro(request.POST.get('descripcion_oferta', ''), max_length=120)
+
+            precio_oferta_dec = None
+            if precio_oferta_raw:
+                precio_oferta_dec = _parsear_decimal_finito(precio_oferta_raw)
+                if precio_oferta_dec is None or precio_oferta_dec < 0 or precio_oferta_dec > 99999999:
+                    messages.error(request, "Precio o porcentaje de promoción inválido.")
+                    return redirect('administrador_ofertas_temporada')
+
+            descuento_pct_dec = None
+            if descuento_pct_raw:
+                descuento_pct_dec = _parsear_decimal_finito(descuento_pct_raw)
+                if descuento_pct_dec is None or descuento_pct_dec < 0 or descuento_pct_dec > 100:
+                    messages.error(request, "Precio o porcentaje de promoción inválido.")
+                    return redirect('administrador_ofertas_temporada')
 
             prod.en_oferta = True
             prod.tipo_oferta = tipo_oferta
-            try:
-                prod.limite_oferta_por_ticket = max(0, int(limite_ticket_raw or '0'))
-            except (ValueError, TypeError):
+            if limite_ticket_raw.isascii() and limite_ticket_raw.isdigit() and len(limite_ticket_raw) <= 6:
+                prod.limite_oferta_por_ticket = int(limite_ticket_raw)
+            else:
                 prod.limite_oferta_por_ticket = 0
 
             if tipo_oferta == 'SEGUNDA_1':
-                try:
-                    val_segunda = Decimal(str(precio_oferta_raw or '1'))
-                except Exception:
-                    val_segunda = Decimal('1')
+                val_segunda = precio_oferta_dec if precio_oferta_dec is not None else Decimal('1')
                 prod.precio_oferta = val_segunda
                 if not descripcion_oferta:
                     descripcion_oferta = f"Segunda unidad a ${val_segunda:,.0f} CLP"
@@ -9389,45 +9488,31 @@ def administrador_ofertas_temporada(request):
                 if not descripcion_oferta:
                     descripcion_oferta = "Promoción 3x2 (Lleva 3 y Paga 2)"
             elif tipo_oferta == 'PRECIO_FIJO':
-                try:
-                    val_fijo = Decimal(str(precio_oferta_raw or prod.precio_base))
-                except Exception:
-                    val_fijo = prod.precio_base
+                val_fijo = precio_oferta_dec if precio_oferta_dec is not None else prod.precio_base
                 prod.precio_oferta = val_fijo
                 if not descripcion_oferta:
                     descripcion_oferta = f"Precio Especial: ${val_fijo:,.0f} CLP"
             elif tipo_oferta == 'DESCUENTO_PCT':
-                try:
-                    val_pct = min(max(Decimal(str(descuento_pct_raw or '10')), Decimal('0')), Decimal('100'))
-                except Exception:
-                    val_pct = Decimal('10')
+                val_pct = min(max(descuento_pct_dec if descuento_pct_dec is not None else Decimal('10'), Decimal('0')), Decimal('100'))
                 prod.descuento_pct = val_pct
                 if not descripcion_oferta:
                     descripcion_oferta = f"{val_pct}% Descuento Especial"
             elif tipo_oferta == 'SEGUNDA_PCT':
-                try:
-                    val_pct = min(max(Decimal(str(descuento_pct_raw or '50')), Decimal('0')), Decimal('100'))
-                except Exception:
-                    val_pct = Decimal('50')
+                val_pct = min(max(descuento_pct_dec if descuento_pct_dec is not None else Decimal('50'), Decimal('0')), Decimal('100'))
                 prod.descuento_pct = val_pct
                 if not descripcion_oferta:
                     descripcion_oferta = f"Segunda unidad con {val_pct:,.0f}% de descuento"
             elif tipo_oferta == 'LLEVA_2_POR':
-                try:
-                    val_pack = Decimal(str(precio_oferta_raw or (prod.precio_base * Decimal('1.5'))))
-                except Exception:
-                    val_pack = prod.precio_base * Decimal('1.5')
+                val_pack = precio_oferta_dec if precio_oferta_dec is not None else (prod.precio_base * Decimal('1.5'))
                 prod.precio_oferta = val_pack
                 if not descripcion_oferta:
                     descripcion_oferta = f"Pack 2 por ${val_pack:,.0f} CLP"
             elif tipo_oferta == 'CANTIDAD_MINIMA':
-                try:
-                    val_unit = Decimal(str(precio_oferta_raw or prod.precio_base))
-                except Exception:
-                    val_unit = prod.precio_base
-                try:
-                    min_cant = max(2, int(request.POST.get('cantidad_minima_oferta', '2') or '2'))
-                except (ValueError, TypeError):
+                val_unit = precio_oferta_dec if precio_oferta_dec is not None else prod.precio_base
+                min_cant_raw = (request.POST.get('cantidad_minima_oferta') or '2').strip() or '2'
+                if min_cant_raw.isascii() and min_cant_raw.isdigit() and len(min_cant_raw) <= 6:
+                    min_cant = max(2, int(min_cant_raw))
+                else:
                     min_cant = 2
                 prod.precio_oferta = val_unit
                 prod.cantidad_minima_oferta = min_cant
@@ -9441,7 +9526,10 @@ def administrador_ofertas_temporada(request):
 
         # 6. Toggle Activar/Pausar Promoción de Producto
         elif accion == 'toggle_promo_producto':
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect('administrador_ofertas_temporada')
             prod = get_object_or_404(Producto, id=producto_id)
             prod.en_oferta = not prod.en_oferta
             prod.save(update_fields=['en_oferta'])
@@ -9451,7 +9539,10 @@ def administrador_ofertas_temporada(request):
 
         # 7. Eliminar Promoción de Producto (quitar oferta)
         elif accion == 'eliminar_promo_producto':
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect('administrador_ofertas_temporada')
             prod = get_object_or_404(Producto, id=producto_id)
             prod.en_oferta = False
             prod.tipo_oferta = 'NINGUNA'
@@ -9465,7 +9556,10 @@ def administrador_ofertas_temporada(request):
 
         # 8. Compatibilidad histórica: activar/desactivar promo moneda 1
         elif accion == 'activar_promo_moneda_1':
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect('administrador_ofertas_temporada')
             prod = get_object_or_404(Producto, id=producto_id)
             prod.en_oferta = True
             prod.tipo_oferta = 'SEGUNDA_1'
@@ -9476,7 +9570,10 @@ def administrador_ofertas_temporada(request):
             return redirect('administrador_ofertas_temporada')
 
         elif accion == 'desactivar_promo_moneda_1':
-            producto_id = request.POST.get('producto_id')
+            producto_id = _parsear_id_positivo(request.POST.get('producto_id'))
+            if producto_id is None:
+                messages.error(request, "Identificador de producto inválido.")
+                return redirect('administrador_ofertas_temporada')
             prod = get_object_or_404(Producto, id=producto_id)
             prod.en_oferta = False
             prod.tipo_oferta = 'NINGUNA'
@@ -9531,7 +9628,12 @@ def reimprimir_ticket_view(request, ticket_id):
     if request.method != 'POST':
         return HttpResponseNotAllowed(['POST'])
 
-    reimprimir_ticket(ticket, usuario_solicitante=request.user)
+    try:
+        reimprimir_ticket(ticket, usuario_solicitante=request.user)
+    except ValidationError as exc:
+        return _error_impresion(request, ticket, exc.messages[0], 409)
+    if ticket.estado_impresion != 'IMPRESO':
+        return _error_impresion(request, ticket, f'Falló la reimpresión de {ticket.codigo}. {ticket.error_impresion}', 503)
 
 
 
@@ -9662,6 +9764,8 @@ def reintentar_impresion_view(request, ticket_id):
         return HttpResponseNotAllowed(['POST'])
 
     resultado = reintentar_despacho_impresion(ticket, usuario=request.user if request.user.is_authenticated else None)
+    if resultado.get('anulado'):
+        return _error_impresion(request, ticket, resultado['error'], 409)
 
 
 
@@ -9895,8 +9999,8 @@ def administrador_consumos(request):
 
             accion = request.POST.get('accion')
             campo_id = 'empleado_id' if accion == 'descontar_empleado' else 'consumo_id'
-            valor_id = request.POST.get(campo_id, '')
-            if accion not in ('descontar_empleado', 'descontar_individual', 'anular_individual') or not valor_id.isdigit():
+            valor_id_int = _parsear_id_positivo(request.POST.get(campo_id, ''))
+            if accion not in ('descontar_empleado', 'descontar_individual', 'anular_individual') or valor_id_int is None:
                 messages.error(request, 'La acción o el identificador del consumo no son válidos.')
                 return redirect('administrador_consumos')
 
@@ -9904,9 +10008,7 @@ def administrador_consumos(request):
 
             if accion == 'descontar_empleado':
 
-                empleado_id = request.POST.get('empleado_id')
-
-                emp = get_object_or_404(User.objects.select_for_update(), id=empleado_id)
+                emp = get_object_or_404(User.objects.select_for_update(), id=valor_id_int)
 
                 consumos_pendientes = list(ConsumoInterno.objects.select_for_update().filter(empleado=emp, estado='REGISTRADO', tipo_consumo='FIADO').values_list('id', flat=True))
 
@@ -10012,9 +10114,10 @@ def administrador_consumos(request):
 
 
 
-    if filtro_local and filtro_local.isdigit():
+    filtro_local_int = _parsear_id_positivo(filtro_local)
+    if filtro_local_int is not None:
 
-        consumos_qs = consumos_qs.filter(punto_venta_id=int(filtro_local))
+        consumos_qs = consumos_qs.filter(punto_venta_id=filtro_local_int)
 
 
 
@@ -10030,9 +10133,10 @@ def administrador_consumos(request):
 
     # Resumen por Colaborador con Indicadores de Riesgo Crediticio Anti-Fraude
 
-    colaboradores_perfiles = PerfilEmpleado.objects.filter(usuario__is_active=True).select_related('usuario', 'punto_venta_actual').order_by('usuario__first_name', 'usuario__username')
-
     deudas = dict(ConsumoInterno.objects.filter(estado='REGISTRADO', tipo_consumo='FIADO').values('empleado_id').annotate(deuda=Sum('total')).values_list('empleado_id', 'deuda'))
+    colaboradores_perfiles = PerfilEmpleado.objects.filter(
+        Q(usuario__is_active=True) | Q(usuario_id__in=deudas)
+    ).select_related('usuario', 'punto_venta_actual').order_by('usuario__first_name', 'usuario__username')
 
     resumen_colaboradores = []
 
@@ -10124,13 +10228,14 @@ def api_sincronizacion_estado(request):
         resumen = {}
         firma = _firma_estado_bd(hoy, resumen=resumen)
         version = hashlib.sha256(f"{firma}:{alertas}".encode()).hexdigest()[:16]
-        response = JsonResponse({'ok': True, 'version': version, 'alertas_no_leidas': alertas['cantidad'], **resumen})
+        response = JsonResponse({'ok': True, 'es_admin': es_admin, 'version': version, 'alertas_no_leidas': alertas['cantidad'], **resumen})
     else:
         local = None
         if local_id:
-            if not local_id.isdigit():
+            local_id_int = _parsear_id_positivo(local_id)
+            if local_id_int is None:
                 return JsonResponse({'ok': False, 'error': 'Local inválido.'}, status=400)
-            local = PuntoVenta.objects.filter(pk=int(local_id), activo=True).first()
+            local = PuntoVenta.objects.filter(pk=local_id_int, activo=True).first()
             if not local:
                 return JsonResponse({'ok': False, 'error': 'Local no disponible.'}, status=404)
             if not validar_acceso_rls_local(request, local):
@@ -10149,6 +10254,8 @@ def api_sincronizacion_estado(request):
         ).exclude(venta__estado__in=['ANULADA', 'CANCELADA']).exclude(venta__caja__jornada__estado='CERRADA')
         if not es_kds:
             qs_pedidos = qs_pedidos.select_related('venta__mesa')
+            if obtener_rol_usuario(request.user) == 'MESERO':
+                qs_pedidos = qs_pedidos.exclude(_pedido_de_ocupacion_anterior())
         pedidos = list(qs_pedidos.prefetch_related(Prefetch('detalles', queryset=DetallePedido.objects.select_related('producto__categoria').only(
               'id', 'pedido_id', 'producto_id', 'producto__nombre', 'producto__destino_operativo', 'producto__categoria_id', 'producto__categoria__nombre', 'producto__categoria__destino_defecto'
           ))).order_by('id'))
@@ -10180,8 +10287,11 @@ def api_sincronizacion_estado(request):
         resumen = {}
         firma = _firma_estado_bd(hoy, local.id, resumen=resumen)
         version = hashlib.sha256(json.dumps([firma, zona, activos, [i['key'] for i in detalle]], separators=(',', ':')).encode()).hexdigest()[:16]
-        extra_local = {'local_id': local.id, 'local_nombre': local.nombre}
-        if perfil and perfil.punto_venta_actual_id:
+        extra_local = {'local_id': local.id, 'local_nombre': local.nombre, 'es_admin': es_admin}
+        if es_admin and local_id is not None and str(local_id).strip() != '':
+            extra_local['perfil_local_id'] = local.id
+            extra_local['perfil_local_nombre'] = local.nombre
+        elif perfil and perfil.punto_venta_actual_id:
             extra_local['perfil_local_id'] = perfil.punto_venta_actual_id
             extra_local['perfil_local_nombre'] = perfil.punto_venta_actual.nombre
         response = JsonResponse({'ok': True, 'version': version, 'cola_total': pendientes + preparacion + listos,
@@ -10227,18 +10337,16 @@ def api_toggle_stock_producto(request):
 
 
 
-    prod_id = request.POST.get('producto_id')
-
-    if not prod_id and request.body:
-
+    body = {}
+    if request.body and 'application/json' in (request.content_type or '').lower():
         try:
-
-            body = json.loads(request.body.decode('utf-8'))
-
-            prod_id = body.get('producto_id')
-
+            decoded = json.loads(request.body.decode('utf-8'))
+            if isinstance(decoded, dict):
+                body = decoded
         except Exception as exc:
             logger.warning("Payload JSON inválido en api_toggle_stock_producto: %s", exc)
+
+    prod_id = request.POST.get('producto_id') or body.get('producto_id')
 
 
 
@@ -10248,11 +10356,8 @@ def api_toggle_stock_producto(request):
 
 
 
-    try:
-
-        prod_id = int(prod_id)
-
-    except (ValueError, TypeError):
+    prod_id = _parsear_id_positivo(prod_id)
+    if prod_id is None:
 
         return JsonResponse({'ok': False, 'error': 'Identificador numérico inválido.'}, status=400)
 
@@ -10268,15 +10373,18 @@ def api_toggle_stock_producto(request):
 
         asignados = PuntoVenta.objects.filter(Q(productos_disponibles=prod) | Q(menus__productos=prod, menus__activo=True)).distinct()
         perfil = getattr(request.user, 'perfil', None)
-        local_id = request.POST.get('local_id') or getattr(perfil, 'punto_venta_actual_id', None)
+        local_id = request.POST.get('local_id') or body.get('local_id') or getattr(perfil, 'punto_venta_actual_id', None)
         if not local_id and asignados.count() == 1:
             local_id = asignados.first().pk
-        pv_prod = PuntoVenta.objects.select_for_update().filter(pk=local_id, id__in=asignados.values('id')).first() if str(local_id).isdigit() else None
+        local_id_int = _parsear_id_positivo(local_id)
+        pv_prod = PuntoVenta.objects.select_for_update().filter(pk=local_id_int, id__in=asignados.values('id')).first() if local_id_int else None
         if not pv_prod or not validar_acceso_rls_local(request, pv_prod):
             return JsonResponse({'ok': False, 'error': 'El producto no pertenece al local operativo autorizado.'}, status=403)
         pausado = pv_prod.productos_pausados_kds().filter(pk=prod.pk).exists()
         compartido = asignados.exclude(pk=pv_prod.pk).exists() or prod.menus.exclude(punto_venta=pv_prod).exists()
         if pausado:
+            if not prod.activo:
+                return JsonResponse({'ok': False, 'error': 'El producto está desactivado globalmente en el catálogo.'}, status=400)
             for lista in pv_prod.menus.filter(nombre=Menu.PAUSA_KDS, activo=False):
                 lista.productos.remove(prod)
             disponible = prod.activo
@@ -10412,6 +10520,9 @@ def _firma_estado_bd(hoy, local_id=None, resumen=None):
         reservadas=Count('id', filter=Q(estado='RESERVADA')),
         inactivas=Count('id', filter=Q(estado='INACTIVA')),
         max_ocupacion=Max('fecha_ocupacion'),
+        cant_asignadas=Count('mesero_asignado_id'),
+        suma_mesero=Sum('mesero_asignado_id'),
+        suma_comensales=Sum('comensales_actuales'),
     )
     cajas_agg = cajas.aggregate(
         total=Count('id'),

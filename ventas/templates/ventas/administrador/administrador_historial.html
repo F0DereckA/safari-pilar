@@ -119,6 +119,10 @@
                         <option value="TRASLADO" {% if tipo_filtro == 'TRASLADO' %}selected{% endif %}>Traslados de Personal ({{ total_traslados }})</option>
                         <option value="VENTA" {% if tipo_filtro == 'VENTA' %}selected{% endif %}>Ventas Gastronómicas ({{ total_ventas }})</option>
                         <option value="COCINA" {% if tipo_filtro == 'COCINA' %}selected{% endif %}>Entregas Cocina KDS ({{ total_cocina }})</option>
+                        <option value="MESAS" {% if tipo_filtro == 'MESAS' %}selected{% endif %}>Reasignación de mesas</option>
+                        <option value="PRECIOS" {% if tipo_filtro == 'PRECIOS' %}selected{% endif %}>Precios especiales</option>
+                        <option value="TICKETS" {% if tipo_filtro == 'TICKETS' %}selected{% endif %}>Reimpresión de tickets</option>
+                        <option value="CONSUMO_INTERNO" {% if tipo_filtro == 'CONSUMO_INTERNO' %}selected{% endif %}>Consumo interno y fiados</option>
                     </select>
                 </div>
 
@@ -144,12 +148,18 @@
                     </div>
                 </div>
 
+                <label class="col-6 col-lg-2 small fw-bold text-muted">Desde
+                    <input type="date" class="form-control form-control-sm" name="fecha_desde" value="{{ fecha_desde }}">
+                </label>
+                <label class="col-6 col-lg-2 small fw-bold text-muted">Hasta
+                    <input type="date" class="form-control form-control-sm" name="fecha_hasta" value="{{ fecha_hasta }}">
+                </label>
                 <!-- Botones Aplicar / Limpiar -->
                 <div class="col-12 col-lg-2 d-flex gap-2 align-self-end">
                     <button type="submit" class="btn btn-danger btn-sm rounded-pill fw-bold flex-grow-1">
                         <i class="bi bi-funnel-fill me-1" aria-hidden="true"></i> Filtrar
                     </button>
-                    {% if tipo_filtro != 'TODOS' or local_filtro or busqueda %}
+                    {% if tipo_filtro != 'TODOS' or local_filtro or busqueda or fecha_desde or fecha_hasta %}
                     <a href="{% url 'administrador_historial' %}" class="btn btn-outline-secondary btn-sm rounded-pill" title="Limpiar filtros" aria-label="Limpiar filtros">
                         <i class="bi bi-x-circle" aria-hidden="true"></i>
                     </a>
@@ -284,7 +294,7 @@
                 <ul class="pagination pagination-sm mb-0">
                     {% if pag.has_previous %}
                     <li class="page-item">
-                        <a class="page-link" href="?tipo={{ tipo_filtro|urlencode }}&local={{ local_filtro|urlencode }}&q={{ busqueda|urlencode }}&page={{ pag.previous_page_number }}" aria-label="Anterior">
+                        <a class="page-link" href="?tipo={{ tipo_filtro|urlencode }}&local={{ local_filtro|urlencode }}&q={{ busqueda|urlencode }}&fecha_desde={{ fecha_desde|urlencode }}&fecha_hasta={{ fecha_hasta|urlencode }}&page={{ pag.previous_page_number }}" aria-label="Anterior">
                             <span aria-hidden="true">&laquo;</span>
                         </a>
                     </li>
@@ -301,7 +311,7 @@
                         </li>
                         {% elif num >= pag.number|add:"-2" and num <= pag.number|add:"2" or num == 1 or num == pag.paginator.num_pages %}
                         <li class="page-item">
-                            <a class="page-link" href="?tipo={{ tipo_filtro|urlencode }}&local={{ local_filtro|urlencode }}&q={{ busqueda|urlencode }}&page={{ num }}">{{ num }}</a>
+                            <a class="page-link" href="?tipo={{ tipo_filtro|urlencode }}&local={{ local_filtro|urlencode }}&q={{ busqueda|urlencode }}&fecha_desde={{ fecha_desde|urlencode }}&fecha_hasta={{ fecha_hasta|urlencode }}&page={{ num }}">{{ num }}</a>
                         </li>
                         {% elif num == pag.number|add:"-3" or num == pag.number|add:"3" %}
                         <li class="page-item disabled">
@@ -312,7 +322,7 @@
 
                     {% if pag.has_next %}
                     <li class="page-item">
-                        <a class="page-link" href="?tipo={{ tipo_filtro|urlencode }}&local={{ local_filtro|urlencode }}&q={{ busqueda|urlencode }}&page={{ pag.next_page_number }}" aria-label="Siguiente">
+                        <a class="page-link" href="?tipo={{ tipo_filtro|urlencode }}&local={{ local_filtro|urlencode }}&q={{ busqueda|urlencode }}&fecha_desde={{ fecha_desde|urlencode }}&fecha_hasta={{ fecha_hasta|urlencode }}&page={{ pag.next_page_number }}" aria-label="Siguiente">
                             <span aria-hidden="true">&raquo;</span>
                         </a>
                     </li>

@@ -3,6 +3,7 @@ from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from django.utils import timezone
 from django.db import models
+from django.db.models import Q
 from django.contrib.auth.models import User
 
 # ==============================================================================
@@ -135,7 +136,7 @@ class Jornada(models.Model):
         ('ABIERTA', 'Abierta'),
         ('CERRADA', 'Cerrada'),
     ]
-    fecha = models.DateField(auto_now_add=True)
+    fecha = models.DateField(default=timezone.localdate)
     fecha_hora_apertura = models.DateTimeField(auto_now_add=True)
     fecha_hora_cierre = models.DateTimeField(null=True, blank=True)
     estado = models.CharField(max_length=15, choices=ESTADOS, default='ABIERTA')
@@ -150,6 +151,13 @@ class Jornada(models.Model):
         verbose_name = "Jornada"
         verbose_name_plural = "Jornadas"
         ordering = ['-fecha_hora_apertura']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['fecha'],
+                condition=Q(estado='ABIERTA'),
+                name='uniq_jornada_abierta_por_fecha',
+            ),
+        ]
         indexes = [
             models.Index(fields=['estado', 'fecha']),
         ]
@@ -443,19 +451,23 @@ class Producto(models.Model):
         if self.tipo_oferta == '3X2':
             grupos_3 = cant // 3
             resto = cant % 3
-            unidades_a_cobrar = (grupos_3 * 2) + resto
+            grupos_promo = min(grupos_3, self.limite_oferta_por_ticket) if self.limite_oferta_por_ticket > 0 else grupos_3
+            grupos_normal = grupos_3 - grupos_promo
+            unidades_a_cobrar = (grupos_promo * 2) + (grupos_normal * 3) + resto
             total = unidades_a_cobrar * p_base
-            ahorro = total_sin_promo - total
-            texto = f"Promo 3x2 aplicada ({grupos_3} gratis)" if grupos_3 > 0 else "Promo 3x2 activa"
+            ahorro = max(Decimal('0'), total_sin_promo - total)
+            texto = f"Promo 3x2 aplicada ({grupos_promo} gratis)" if grupos_promo > 0 else "Promo 3x2 activa"
             return total, ahorro, texto
 
         elif self.tipo_oferta == '2X1':
             grupos_2 = cant // 2
             resto = cant % 2
-            unidades_a_cobrar = grupos_2 + resto
+            grupos_promo = min(grupos_2, self.limite_oferta_por_ticket) if self.limite_oferta_por_ticket > 0 else grupos_2
+            grupos_normal = grupos_2 - grupos_promo
+            unidades_a_cobrar = grupos_promo + (grupos_normal * 2) + resto
             total = unidades_a_cobrar * p_base
-            ahorro = total_sin_promo - total
-            texto = f"Promo 2x1 aplicada ({grupos_2} gratis)" if grupos_2 > 0 else "Promo 2x1 activa"
+            ahorro = max(Decimal('0'), total_sin_promo - total)
+            texto = f"Promo 2x1 aplicada ({grupos_promo} gratis)" if grupos_promo > 0 else "Promo 2x1 activa"
             return total, ahorro, texto
 
         elif self.tipo_oferta == 'SEGUNDA_PCT':
@@ -484,7 +496,7 @@ class Producto(models.Model):
                 total = (pares_promo * precio_par) + (pares_normal * 2 * p_base) + (sobrante * p_base)
             else:
                 total = (pares * precio_par) + (sobrante * p_base)
-            ahorro = total_sin_promo - total
+            ahorro = max(Decimal('0'), total_sin_promo - total)
             texto = f"Pack 2 por ${precio_par:,.0f} aplicado" if pares > 0 else f"Lleva 2 por ${precio_par:,.0f}"
             return total, ahorro, texto
 
@@ -689,6 +701,18 @@ class Mesa(models.Model):
     capacidad = models.PositiveIntegerField(default=4)
     estado = models.CharField(max_length=20, choices=ESTADOS, default='HABILITADA', db_index=True)
     fecha_ocupacion = models.DateTimeField(null=True, blank=True, help_text="Timestamp de inicio de ocupación actual de la mesa (RF17)")
+    mesero_asignado = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='mesas_asignadas',
+        help_text="Mesero o colaborador responsable de la atención actual en esta mesa",
+    )
+    comensales_actuales = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Cantidad de comensales sentados en la atención actual",
+    )
 
     def get_venta_activa(self):
         """Retorna la cuenta abierta activa en esta mesa o None (RF17)"""
@@ -740,7 +764,7 @@ class Mesa(models.Model):
         minutos = self.get_duracion_ocupacion_minutos(ahora=ahora)
         return int(minutos * 60) if minutos is not None else None
 
-    def ocupar(self, timestamp=None, guardar=True):
+    def ocupar(self, timestamp=None, guardar=True, usuario=None, comensales=None):
         """
         Marca la mesa como ocupada registrando el inicio de ocupación (RF17).
         Lanza ValidationError si la mesa está INACTIVA o ya se encuentra ocupada.
@@ -752,8 +776,15 @@ class Mesa(models.Model):
             raise ValidationError(f"La mesa {self.identificador} ya se encuentra ocupada.")
         self.estado = 'OCUPADA'
         self.fecha_ocupacion = timestamp or timezone.now()
+        if usuario is not None:
+            self.mesero_asignado = usuario
+        if comensales is not None:
+            try:
+                self.comensales_actuales = max(0, min(99, int(comensales)))
+            except (TypeError, ValueError):
+                pass
         if guardar and self.pk:
-            self.save(update_fields=['estado', 'fecha_ocupacion'])
+            self.save(update_fields=['estado', 'fecha_ocupacion', 'mesero_asignado', 'comensales_actuales'])
         return self
 
     def liberar(self, forzar=False, guardar=True):
@@ -770,8 +801,10 @@ class Mesa(models.Model):
                 )
         self.estado = 'HABILITADA'
         self.fecha_ocupacion = None
+        self.mesero_asignado = None
+        self.comensales_actuales = 0
         if guardar and self.pk:
-            self.save(update_fields=['estado', 'fecha_ocupacion'])
+            self.save(update_fields=['estado', 'fecha_ocupacion', 'mesero_asignado', 'comensales_actuales'])
         return self
 
     def get_resumen_ocupacion(self):
@@ -779,6 +812,9 @@ class Mesa(models.Model):
         from ventas.utils import formatear_fecha_hora_chile
         va = self.get_venta_activa()
         inicio = self.get_inicio_ocupacion()
+        mesero_nom = None
+        if self.mesero_asignado_id and self.mesero_asignado:
+            mesero_nom = self.mesero_asignado.get_full_name() or self.mesero_asignado.username
         return {
             'mesa_id': self.id,
             'identificador': self.identificador,
@@ -786,6 +822,9 @@ class Mesa(models.Model):
             'punto_venta_nombre': self.punto_venta.nombre if self.punto_venta else None,
             'capacidad': self.capacidad,
             'estado': self.estado,
+            'mesero_asignado_id': self.mesero_asignado_id,
+            'mesero_asignado_nombre': mesero_nom,
+            'comensales_actuales': self.comensales_actuales,
             'esta_ocupada': self.esta_ocupada(),
             'esta_disponible': self.esta_disponible(),
             'inicio_ocupacion': inicio,
@@ -1535,7 +1574,7 @@ class AlertaTraslado(models.Model):
     """Alerta generada cuando un trabajador es trasladado o reasignado a otro punto de venta"""
     empleado = models.ForeignKey(User, on_delete=models.CASCADE, related_name='alertas_traslado')
     punto_venta_origen = models.ForeignKey(PuntoVenta, on_delete=models.SET_NULL, null=True, blank=True, related_name='traslados_salientes')
-    punto_venta_destino = models.ForeignKey(PuntoVenta, on_delete=models.CASCADE, related_name='traslados_entrantes')
+    punto_venta_destino = models.ForeignKey(PuntoVenta, on_delete=models.CASCADE, null=True, blank=True, related_name='traslados_entrantes')
     autorizado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='traslados_autorizados')
     motivo = models.CharField(max_length=255, blank=True, null=True, default="Reasignación operativa de personal")
     fecha_hora = models.DateTimeField(auto_now_add=True)
@@ -1544,7 +1583,8 @@ class AlertaTraslado(models.Model):
     def __str__(self):
         nombre = self.empleado.get_full_name() or self.empleado.username
         origen = self.punto_venta_origen.nombre if self.punto_venta_origen else "Sin Asignar"
-        return f"Alerta Traslado: {nombre} ({origen} -> {self.punto_venta_destino.nombre})"
+        destino = self.punto_venta_destino.nombre if self.punto_venta_destino_id else "Sin Asignar"
+        return f"Alerta Traslado: {nombre} ({origen} -> {destino})"
 
     class Meta:
         verbose_name = "Alerta de Traslado"
@@ -1724,7 +1764,10 @@ class OfertaTemporada(models.Model):
 
     def _monto_objetivo_por_alcance(self, total_monto, items=None, producto=None, categoria=None):
         """Determina el monto elegible considerando producto_especifico y categoria_aplicable si están poblados."""
-        if not self.producto_especifico_id and not self.categoria_aplicable_id:
+        segunda = self.tipo_campana == 'SEGUNDA_UNIDAD'
+        if segunda and (self.precio_segunda_unidad is None or items is None):
+            return Decimal('0')
+        if not segunda and not self.producto_especifico_id and not self.categoria_aplicable_id:
             return total_monto
 
         if items is not None:
@@ -1755,7 +1798,15 @@ class OfertaTemporada(models.Model):
                     continue
                 if self.categoria_aplicable_id and cat_id != self.categoria_aplicable_id:
                     continue
-                monto_elegible += Decimal(str(sub or 0))
+                if segunda:
+                    # Comparar por producto con el importe ya rebajado evita duplicar un 2x1.
+                    cantidad = int(item.get('cantidad', 1) if isinstance(item, dict) else item.cantidad)
+                    pares = cantidad // 2
+                    if pares and prod:
+                        objetivo = (cantidad - pares) * prod.precio_base + pares * self.precio_segunda_unidad
+                        monto_elegible += max(Decimal('0'), Decimal(str(sub)) - objetivo)
+                else:
+                    monto_elegible += Decimal(str(sub or 0))
             return min(max(Decimal('0'), monto_elegible), total_monto)
 
         if producto is not None or categoria is not None:
@@ -1785,7 +1836,9 @@ class OfertaTemporada(models.Model):
 
         pct = min(max(Decimal(str(self.descuento_porcentaje or 0)), Decimal('0')), Decimal('100'))
         descuento = Decimal('0')
-        if pct > 0:
+        if self.tipo_campana == 'SEGUNDA_UNIDAD':
+            descuento = monto_objetivo.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        elif pct > 0:
             descuento = (monto_objetivo * (pct / Decimal('100'))).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
         if self.tope_descuento_clp > 0 and descuento > self.tope_descuento_clp:

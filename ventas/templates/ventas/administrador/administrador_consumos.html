@@ -371,6 +371,7 @@
                                             <div class="fw-bold text-dark">{{ item.usuario.get_full_name|default:item.usuario.username }}</div>
 
                                             <small class="text-muted">@{{ item.usuario.username }}</small>
+                                            {% if not item.usuario.is_active %}<span class="badge bg-secondary">Inactivo</span>{% endif %}
 
                                         </div>
 

@@ -236,17 +236,19 @@
         background: #ffffff;
         border-top: 2px solid var(--safari-cafe-medium);
         box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.15);
-        padding: 10px 16px;
+        padding: 8px 12px;
         z-index: 1040;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        gap: 8px;
     }
 
     .mobile-comanda-bar .total-comanda-pill {
         display: flex;
         flex-direction: column;
+        min-width: 0;
+        flex: 1 1 auto;
     }
 
     .mobile-comanda-bar .total-comanda-label {
@@ -254,6 +256,9 @@
         font-weight: 700;
         color: #6b7280;
         text-transform: uppercase;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .mobile-comanda-bar .total-comanda-monto {
@@ -269,15 +274,19 @@
         color: #ffffff;
         border: 1.5px solid #86efac;
         font-family: 'Oswald', sans-serif;
-        font-size: 1.05rem;
+        font-size: 0.96rem;
         font-weight: 700;
-        padding: 8px 18px;
+        padding: 8px 14px;
+        min-height: 48px;
         border-radius: 24px;
         box-shadow: 0 3px 10px rgba(22, 101, 52, 0.3);
         text-decoration: none;
         display: inline-flex;
         align-items: center;
+        justify-content: center;
         gap: 6px;
+        flex-shrink: 0;
+        white-space: nowrap;
         cursor: pointer;
     }
 }
@@ -299,9 +308,11 @@
     }
 
     .btn-nota-cajero {
-        padding: 4px 10px;
-        font-size: 0.78rem;
-        min-height: 34px;
+        padding: 6px 12px;
+        font-size: 0.82rem;
+        min-height: 44px;
+        max-width: 100%;
+        flex-shrink: 0;
     }
 
     .filter-pill {
@@ -372,4 +383,14 @@
     background: #e2e8f0;
     border-color: #94a3b8;
     transform: translateY(-1px);
+}
+
+@media (max-width: 576px) {
+    .modal-footer, #modalBalanzaDigital .d-flex { flex-wrap: wrap; }
+    .modal-footer > .btn { flex: 1 1 100%; }
+    .modal :is(.btn, .btn-peso-rapido, .form-select, .form-control),
+    #pos_mesa_id, #inputCodigoConvenio { min-height: 48px; }
+    .btn-peso-rapido, [data-cart-qty-id], [data-qty-id] { min-width: 48px; min-height: 48px; }
+    .btn-nota-cajero { min-height: 44px; padding: 6px 12px; }
+    #modalBalanzaDigital .modal-body { overflow-wrap: anywhere; }
 }

@@ -156,7 +156,7 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         })
         .then(response => {
-            if (!response.ok) {
+            if (!response.ok && response.status !== 409) {
                 throw new Error('Error en el servidor al cambiar estado');
             }
             return response.json();

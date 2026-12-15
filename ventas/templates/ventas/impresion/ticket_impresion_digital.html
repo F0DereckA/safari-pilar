@@ -27,11 +27,25 @@
                 <button type="button" data-safari-action="back" data-fallback-url="{% url 'index' %}" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-bold">
                     <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Volver
                 </button>
-                <span class="badge {% if ticket.tipo_destino == 'COCINA' %}bg-danger{% elif ticket.tipo_destino == 'BARRA' %}bg-primary{% else %}bg-success{% endif %} ticket-destination-badge px-3 py-2 rounded-pill">
-                    <i class="bi {% if ticket.tipo_destino == 'COCINA' %}bi-fire{% elif ticket.tipo_destino == 'BARRA' %}bi-cup-straw{% else %}bi-receipt-cutoff{% endif %} me-1"></i>
-                    DESTINO: {{ ticket.get_tipo_destino_display|upper }}
-                </span>
+                <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
+                    {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
+                    <span class="badge bg-danger text-white px-3 py-2 rounded-pill fw-bold">
+                        <i class="bi bi-x-octagon-fill me-1" aria-hidden="true"></i> ANULADO
+                    </span>
+                    {% endif %}
+                    <span class="badge {% if ticket.tipo_destino == 'COCINA' %}bg-danger{% elif ticket.tipo_destino == 'BARRA' %}bg-primary{% else %}bg-success{% endif %} ticket-destination-badge px-3 py-2 rounded-pill">
+                        <i class="bi {% if ticket.tipo_destino == 'COCINA' %}bi-fire{% elif ticket.tipo_destino == 'BARRA' %}bi-cup-straw{% else %}bi-receipt-cutoff{% endif %} me-1"></i>
+                        DESTINO: {{ ticket.get_tipo_destino_display|upper }}
+                    </span>
+                </div>
             </div>
+
+            {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
+            <div class="alert alert-danger border border-danger rounded-4 p-3 mb-3 d-flex align-items-center justify-content-between gap-2 fw-bold" role="status">
+                <span><i class="bi bi-x-octagon-fill me-2" aria-hidden="true"></i> ESTADO: ANULADO — DOCUMENTO SIN VALIDEZ</span>
+                <span class="badge bg-danger text-white rounded-pill px-3 py-2">ANULADO</span>
+            </div>
+            {% endif %}
 
             <!-- Estado del Despacho a Impresora Física/Digital  -->
             <div class="card border-0 shadow-sm rounded-4 p-3 mb-3 bg-white">
@@ -47,7 +61,11 @@
                         </div>
                     </div>
                     <div>
-                        {% if ticket.estado_impresion == 'IMPRESO' %}
+                        {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
+                            <span class="badge bg-danger text-white px-3 py-2 rounded-pill fw-bold">
+                                <i class="bi bi-x-octagon-fill me-1" aria-hidden="true"></i> ANULADO
+                            </span>
+                        {% elif ticket.estado_impresion == 'IMPRESO' %}
                             <span class="badge bg-success-subtle text-success px-3 py-2 rounded-pill fw-bold border border-success-subtle">
                                 <i class="bi bi-check2-circle me-1"></i> Despachado OK
                             </span>
@@ -66,6 +84,11 @@
                 {% if ticket.estado_impresion == 'FALLO' %}
                 <div class="alert alert-danger mb-0 mt-3 p-2 small rounded-3">
                     <strong>Motivo del fallo:</strong> {{ ticket.error_impresion|default:"Error de comunicación o impresora fuera de línea." }}
+                    {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
+                    <div class="mt-2 text-end fw-bold text-danger">
+                        Reintento de despacho deshabilitado (documento ANULADO).
+                    </div>
+                    {% else %}
                     <div class="mt-2 text-end">
                         <form method="POST" action="{% url 'reintentar_impresion' ticket.id %}" class="d-inline">
                             {% csrf_token %}
@@ -74,11 +97,19 @@
                             </button>
                         </form>
                     </div>
+                    {% endif %}
                 </div>
                 {% endif %}
             </div>
 
             <!-- Botonera de Acción Rápida -->
+            {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
+            <div class="d-grid gap-2 mb-3">
+                <button type="button" class="btn btn-outline-danger btn-lg fw-bold rounded-4" disabled>
+                    <i class="bi bi-slash-circle me-2" aria-hidden="true"></i> Impresión y reimpresión deshabilitadas (ANULADO)
+                </button>
+            </div>
+            {% else %}
             <div class="d-grid gap-2 mb-3">
                 <button type="button" class="btn btn-dark btn-lg fw-bold rounded-4 shadow-sm" data-safari-action="print">
                     <i class="bi bi-printer-fill me-2 text-lcd-amber" aria-hidden="true"></i> Imprimir en Impresora Térmica
@@ -98,6 +129,7 @@
                     </form>
                 </div>
             </div>
+            {% endif %}
 
                         <!-- Diferenciador INACAP: Inspección del Árbol XML DTE / SII (Res. Ex. N° 80) -->
             <div class="card border-0 shadow-sm rounded-4 p-3 mb-3 bg-white">
@@ -105,6 +137,9 @@
                     <div class="fw-bold text-dark small">
                         <i class="bi bi-file-earmark-code text-primary me-1"></i>
                         Estructura XML Boleta Electrónica DTE (Norma SII)
+                        {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
+                        <span class="badge bg-danger text-white rounded-pill px-2 py-1 ms-1">ANULADO</span>
+                        {% endif %}
                     </div>
                     <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-bold" data-bs-toggle="collapse" data-bs-target="#arbolXmlDteCollapse" aria-expanded="false" aria-controls="arbolXmlDteCollapse">
                         <i class="bi bi-code-slash me-1"></i> Inspeccionar Árbol DTE
@@ -122,7 +157,7 @@
       &lt;IdDoc&gt;
         &lt;TipoDTE&gt;39&lt;/TipoDTE&gt; &lt;!-- Boleta Electrónica --&gt;
         &lt;Folio&gt;{{ ticket.id }}&lt;/Folio&gt;
-        &lt;FchEmis&gt;{{ ticket.fecha_emision|date:"Y-m-d" }}&lt;/FchEmis&gt;
+        &lt;FchEmis&gt;{{ ticket.fecha_hora|date:"Y-m-d" }}&lt;/FchEmis&gt;
         &lt;IndServicio&gt;3&lt;/IndServicio&gt; &lt;!-- Servicios Gastronómicos --&gt;
       &lt;/IdDoc&gt;
       &lt;Emisor&gt;
@@ -134,9 +169,9 @@
         &lt;CmnaOrigen&gt;Rancagua&lt;/CmnaOrigen&gt;
       &lt;/Emisor&gt;
       &lt;Totales&gt;
-        &lt;MntNeto&gt;{{ monto_neto|default:venta.total|floatformat:0 }}&lt;/MntNeto&gt;
-        &lt;IVA&gt;{{ monto_iva|default:0|floatformat:0 }}&lt;/IVA&gt;
-        &lt;MntTotal&gt;{{ venta.total|default:1000|floatformat:0 }}&lt;/MntTotal&gt;
+        &lt;MntNeto&gt;{% if venta %}{{ monto_neto|default_if_none:venta.total|default_if_none:0|floatformat:0 }}{% else %}{{ monto_neto|default_if_none:0|floatformat:0 }}{% endif %}&lt;/MntNeto&gt;
+        &lt;IVA&gt;{{ monto_iva|default_if_none:0|floatformat:0 }}&lt;/IVA&gt;
+        &lt;MntTotal&gt;{% if venta %}{{ venta.total|default_if_none:0|floatformat:0 }}{% else %}0{% endif %}&lt;/MntTotal&gt;
       &lt;/Totales&gt;
     &lt;/Encabezado&gt;
     &lt;TED version="1.0"&gt;
@@ -144,10 +179,10 @@
         &lt;RE&gt;76.842.109-5&lt;/RE&gt;
         &lt;TD&gt;39&lt;/TD&gt;
         &lt;F&gt;{{ ticket.id }}&lt;/F&gt;
-        &lt;FE&gt;{{ ticket.fecha_emision|date:"Y-m-d" }}&lt;/FE&gt;
+        &lt;FE&gt;{{ ticket.fecha_hora|date:"Y-m-d" }}&lt;/FE&gt;
         &lt;RR&gt;66.666.666-6&lt;/RR&gt;
         &lt;RSR&gt;CONSUMIDOR FINAL&lt;/RSR&gt;
-        &lt;MNT&gt;{{ venta.total|default:1000|floatformat:0 }}&lt;/MNT&gt;
+        &lt;MNT&gt;{% if venta %}{{ venta.total|default_if_none:0|floatformat:0 }}{% else %}0{% endif %}&lt;/MNT&gt;
         &lt;IT1&gt;Servicios de Gastronomía Safari&lt;/IT1&gt;
         &lt;CAF version="1.0"&gt;
           &lt;DA&gt;
@@ -155,13 +190,13 @@
             &lt;RS&gt;PARQUE SAFARI CHILE S.A.&lt;/RS&gt;
             &lt;TD&gt;39&lt;/TD&gt;
             &lt;RNG&gt;&lt;D&gt;1&lt;/D&gt;&lt;H&gt;50000&lt;/H&gt;&lt;/RNG&gt;
-            &lt;FA&gt;{{ ticket.fecha_emision|date:"Y-m-d" }}&lt;/FA&gt;
+            &lt;FA&gt;{{ ticket.fecha_hora|date:"Y-m-d" }}&lt;/FA&gt;
             &lt;RSAPK&gt;&lt;M&gt;3B2F...9A1C&lt;/M&gt;&lt;E&gt;AQAB&lt;/E&gt;&lt;/RSAPK&gt;
             &lt;IDK&gt;100&lt;/IDK&gt;
           &lt;/DA&gt;
           &lt;FRMA algoritmo="SHA1withRSA"&gt;MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC3...&lt;/FRMA&gt;
         &lt;/CAF&gt;
-        &lt;TSTED&gt;{{ ticket.fecha_emision|date:"c" }}&lt;/TSTED&gt;
+        &lt;TSTED&gt;{{ ticket.fecha_hora|date:"c" }}&lt;/TSTED&gt;
       &lt;/DD&gt;
       &lt;FRMT algoritmo="SHA1withRSA"&gt;Kx9LmP3q...dZ2Q==&lt;/FRMT&gt;
     &lt;/TED&gt;
@@ -172,17 +207,24 @@
 
             {% if venta and ticket.tipo_destino != 'COCINA' and ticket.tipo_destino != 'BARRA' %}
             <div class="card border-0 shadow-sm rounded-4 p-3 mb-3">
+                {% if venta.venta_origen %}
+                <div class="mb-2">
+                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill px-3 py-1">
+                        Abono parcial de Cuenta #{{ venta.venta_origen.id }}
+                    </span>
+                </div>
+                {% endif %}
                 <div>Subtotal Consumo: <strong>{{ desglose.consumo|pesos_clp }}</strong></div>
                 {% if desglose.propina %}
                 <div class="small text-muted">Ley 20.918 · Propina Voluntaria (100% Exenta de IVA)</div>
                 <div class="text-success fw-bold">Propina ({{ desglose.etiqueta_propina }}): +{{ desglose.propina|pesos_clp }}</div>
-                {% elif venta.estado == 'PAGADA' %}
+                {% elif venta.estado == 'PAGADA' and ticket.pedido.estado != 'CANCELADO' %}
                 <div>Propina: $0 (No incluida)</div>
                 {% endif %}
                 {% if desglose.redondeo %}<div>Redondeo: {{ desglose.redondeo|pesos_clp }}</div>{% endif %}
-                <div class="border-top mt-2 pt-2 fw-bold">{% if venta.estado == 'PAGADA' %}Total Pagado{% else %}Total{% endif %}: {{ venta.total|pesos_clp }}</div>
+                <div class="border-top mt-2 pt-2 fw-bold{% if venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %} text-danger{% endif %}">{% if venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}Total Anulado{% elif venta.estado == 'PAGADA' %}Total Pagado{% else %}Total{% endif %}: {{ venta.total|pesos_clp }}</div>
             </div>
-            {% if sugerir_propina and propina_10 %}
+            {% if sugerir_propina and propina_10 and venta.estado != 'ANULADA' and ticket.pedido.estado != 'CANCELADO' %}
             <!-- Opciones Dinámicas de Propina Sugerida (Ley N° 20.918 • Exenta de IVA) -->
             <div class="card border-0 shadow-sm rounded-4 p-3 mb-3 bg-white">
                 <div class="d-flex align-items-center justify-content-between mb-2">
@@ -221,9 +263,66 @@
 
         <!-- Tarjeta de Ticket Térmico (Impresión Física / Render Digital Monospace) -->
         <div class="thermal-ticket-card">
+            {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
+            <div class="alert alert-danger border border-2 border-danger text-center fw-bold text-uppercase py-2 mb-3 rounded-3" role="status">
+                <i class="bi bi-x-octagon-fill me-1" aria-hidden="true"></i> ANULADO — DOCUMENTO SIN VALIDEZ
+            </div>
+            <pre class="ticket-paper-content">========================================
+*** DOCUMENTO ANULADO - SIN VALIDEZ ***
+========================================
+Ticket: #{{ ticket.codigo|default:ticket.id }}
+Destino: {{ ticket.get_tipo_destino_display }}
+Emisión: {{ ticket.fecha_hora|date:"d/m/Y H:i" }} hrs
+{% if venta %}Operación: Venta #{{ venta.id }}
+Ubicación: {{ venta.get_ubicacion_despacho }}
+Total Anulado: {{ venta.total|pesos_clp }}
+{% elif ticket.pedido %}Operación: Pedido #{{ ticket.pedido.id }}
+{% endif %}Estado de Operación: ANULADO
+========================================
+Este documento fue anulado y no tiene
+validez tributaria ni de despacho.
+========================================</pre>
+            {% else %}
             <pre class="ticket-paper-content">{{ ticket.contenido_impresion }}</pre>
+            {% endif %}
+
+            {% if venta and venta.venta_origen %}
+            <div class="border-top border-dark pt-2 mt-3">
+                <div class="fw-bold small text-uppercase mb-2">
+                    <i class="bi bi-split me-1" aria-hidden="true"></i> Abono parcial de Cuenta #{{ venta.venta_origen.id }}
+                </div>
+                {% if not venta.detalles.all and venta.venta_origen.detalles.all %}
+                <div class="small fw-bold text-muted mb-1">Detalle de productos (Cuenta #{{ venta.venta_origen.id }}):</div>
+                <ul class="list-unstyled small font-monospace mb-2">
+                    {% for det in venta.venta_origen.detalles.all %}
+                    <li class="d-flex justify-content-between gap-2">
+                        <span>{{ det.cantidad }}x {{ det.producto.nombre }}</span>
+                        <span>{{ det.subtotal|pesos_clp }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+                <div class="border-top border-secondary pt-2 small font-monospace d-flex justify-content-between fw-bold">
+                    <span>Saldo restante Cuenta #{{ venta.venta_origen.id }}:</span>
+                    <span>
+                        {% if venta.venta_origen.estado == 'ABIERTA' %}
+                            {{ venta.venta_origen.total|pesos_clp }}
+                        {% elif venta.venta_origen.estado == 'PAGADA' %}
+                            $0 (Cuenta liquidada)
+                        {% else %}
+                            Cuenta anulada
+                        {% endif %}
+                    </span>
+                </div>
+            </div>
+            {% endif %}
 
             {% if ticket.tipo_destino == 'CAJA' or ticket.tipo_destino == 'COMPROBANTE' or not ticket.tipo_destino %}
+            {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
+            <div class="text-center mt-3 pt-3 border-top border-danger text-danger fw-bold small text-uppercase">
+                TIMBRE DTE ANULADO — DOCUMENTO SIN VALIDEZ
+            </div>
+            {% else %}
             <!-- Timbre Electrónico DTE Simulado (Inspector Legal & Cortana - Cumplimiento SII) -->
             <div class="dte-timbre-electronico text-center mt-3 pt-3 border-top border-dark border-dashed">
                 <div class="dte-barcode-box p-2 mx-auto my-2 border border-2 border-dark" style="max-width: 260px; background: #fff;">
@@ -272,6 +371,7 @@
                     * Simulación académica DTE Boleta Electrónica sin validez tributaria real *
                 </div>
             </div>
+            {% endif %}
             {% endif %}
         </div>
 

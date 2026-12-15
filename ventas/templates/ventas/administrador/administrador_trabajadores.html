@@ -436,7 +436,7 @@
                                 </span>
                                 <i class="bi bi-arrow-right text-muted fw-bold"></i>
                                 <span class="alerta-destino-chip">
-                                    <i class="bi bi-geo-alt-fill me-1"></i>{{ a.punto_venta_destino.nombre }}
+                                    <i class="bi bi-geo-alt-fill me-1"></i>{{ a.punto_venta_destino.nombre|default:"Sin Asignar" }}
                                 </span>
                             </div>
                             <div class="small text-muted border-top pt-2">

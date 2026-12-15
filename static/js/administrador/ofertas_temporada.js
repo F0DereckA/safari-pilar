@@ -72,6 +72,22 @@ document.addEventListener('DOMContentLoaded', function () {
     const grupoMedioPago = document.getElementById('grupoMedioPago');
     const grupoBanco = document.getElementById('grupoBanco');
 
+    function ajustarReglas(select) {
+        const campos = select.form.elements;
+        const segunda = select.value === 'SEGUNDA_UNIDAD';
+        campos.precio_segunda_unidad.disabled = !segunda;
+        campos.precio_segunda_unidad.required = segunda;
+        campos.precio_segunda_unidad.closest('label').classList.toggle('d-none', !segunda);
+        campos.descuento_porcentaje.disabled = segunda;
+        campos.descuento_porcentaje.closest('.col-md-4').classList.toggle('d-none', segunda);
+        campos.hora_inicio.required = campos.hora_fin.required = select.value === 'HAPPY_HOUR';
+    }
+
+    document.querySelectorAll('select[name="tipo_campana"]').forEach(select => {
+        select.addEventListener('change', () => ajustarReglas(select));
+        ajustarReglas(select);
+    });
+
     function actualizarCamposCampana() {
         if (!tipoCampanaSelect) return;
         const esMedioPago = tipoCampanaSelect.value === 'MEDIO_PAGO';
@@ -117,6 +133,13 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('edit_campana_nombre').value = nombre;
             document.getElementById('edit_campana_descripcion').value = desc;
             document.getElementById('edit_campana_tipo').value = tipo;
+            const selector = document.getElementById('edit_campana_tipo');
+            const campos = selector.form.elements;
+            campos.precio_segunda_unidad.value = button.dataset.segunda || '';
+            campos.hora_inicio.value = button.dataset.horaInicio || '';
+            campos.hora_fin.value = button.dataset.horaFin || '';
+            campos.dias_aplicables.value = button.dataset.dias || 'TODOS';
+            ajustarReglas(selector);
             document.getElementById('edit_campana_pct').value = pct;
             document.getElementById('edit_campana_medio').value = medio;
             document.getElementById('edit_campana_banco').value = banco;

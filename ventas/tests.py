@@ -32,7 +32,32 @@ from ventas.test_suites.pos_caja_mesas import (  # noqa: F401
     OperacionJornadaCajaYAnulacionesTests,
 )
 
+from ventas.test_suites.operacion_turno import (
+    AuditoriaPersonalTests,
+    AperturaYAnulacionTests,
+    DineroPosTests,
+    SeguridadTurnoTests,
+)
+
+from ventas.test_suites.concurrencia_turno import ConcurrenciaTurnoTests
+from ventas.test_suites.impresion_turno import ImpresionTurnoTests
+from ventas.test_suites.servicio_turno import ServicioPorEstacionTests
+
+from ventas.test_suites.admin_operacion import AdminOperacionTests
+from ventas.test_suites.pos_vivo import PosVivoTests
+from ventas.test_suites.salon_movil import SalonMovilTests
+
 __all__ = [
+    'AdminOperacionTests',
+    'PosVivoTests',
+    'SalonMovilTests',
+    'AuditoriaPersonalTests',
+    'ConcurrenciaTurnoTests',
+    'ImpresionTurnoTests',
+    'ServicioPorEstacionTests',
+    'AperturaYAnulacionTests',
+    'DineroPosTests',
+    'SeguridadTurnoTests',
     'ArquitecturaEstaticosSimpleTests',
     'ArquitecturaRenderCspYContrastTests',
     'AutenticacionAccesoYSeguridadTests',

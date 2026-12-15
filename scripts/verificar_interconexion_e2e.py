@@ -138,7 +138,7 @@ def simular_ciclo_completo_intermodular():
         }
     ]
     resp = client_mesero.post(f'/mesero/?local_id={local.id}', {
-        'accion': 'enviar_comanda',
+        'accion': 'enviar_comanda', 'venta_id': 0,
         'mesa_id': str(mesa.id),
         'items_json': json.dumps(items_comanda)
     }, follow=True)
@@ -191,8 +191,21 @@ def simular_ciclo_completo_intermodular():
     assert resp.status_code == 200, f"Error en API de sincronización: {resp.status_code}"
     delta = resp.json()
     print(f"[PASS] API /api/sincronizacion/estado/ responde OK 200.")
-    print(f"       Mesas ocupadas reportadas: {delta.get('mesas_ocupadas_count', 0)}")
-    print(f"       Pedidos listos en salón  : {delta.get('pedidos_listos_count', 0)}")
+    assert delta['mesas_ocupadas'] >= 1 and delta['pedidos_listos'] >= len(pedidos_mesa) > 0
+    print(f"       Mesas ocupadas reportadas: {delta['mesas_ocupadas']}")
+    print(f"       Pedidos listos en salón  : {delta['pedidos_listos']}")
+    claves = {item['key'] for item in delta['listos_detalle']}
+    for ped in pedidos_mesa:
+        for estacion in sorted(ped.get_estaciones_activas()):
+            assert f'{ped.pk}:{estacion}' in claves
+            entrega = client_mesero.post('/cocina/cambiar-estado/', {
+                'pedido_id': ped.pk, 'nuevo_estado': 'ENTREGADO', 'estacion': estacion,
+            }, HTTP_ACCEPT='application/json')
+            assert entrega.status_code == 200, entrega.status_code
+            ped.refresh_from_db()
+            assert getattr(ped, 'estado_' + estacion.lower()) == 'ENTREGADO'
+            print(f'[PASS] Entrega de {estacion} en comanda #{ped.pk}')
+        assert ped.estado == 'ENTREGADO' and ped.entregas.count() == 1
 
     # -------------------------------------------------------------
     # PASO E: Cajero cobra la cuenta de la mesa en el POS

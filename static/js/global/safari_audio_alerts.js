@@ -1,6 +1,6 @@
 /**
  * Parque Safari - Motor Unificado de Alertas Sonoras (Web Audio API),
- * Notificaciones Persistentes (Popover API + ARIA Live) y Bus Inter-Pestañas (BroadcastChannel).
+ * Notificaciones Persistentes (Flex Stack + ARIA Live) y Bus Inter-Pestañas (BroadcastChannel).
  *
  * Soluciona:
  * - Políticas de Autoplay sin condición de carrera captura/burbuja y sin bloqueo de audioCtx.resume().
@@ -9,14 +9,6 @@
  */
 (function (global) {
     'use strict';
-
-    // Carga condicional del polyfill de Popover API solo si el navegador carece de soporte nativo
-    if (typeof HTMLElement !== 'undefined' && !Object.hasOwn(HTMLElement.prototype, 'popover')) {
-        const scriptPolyfill = document.createElement('script');
-        scriptPolyfill.src = 'https://cdn.jsdelivr.net/npm/@oddbird/popover-polyfill@latest/dist/popover.min.js';
-        scriptPolyfill.async = true;
-        document.head.appendChild(scriptPolyfill);
-    }
 
     const SafariAudioAlerts = (() => {
         let audioCtx = null;
@@ -265,15 +257,23 @@
             if (!btn) return;
             const enabled = isEnabled(cfg.storageKey);
             const isDark = cfg.variant === 'dark-header';
+            const preserveHeaderLabelPc = btn.dataset?.safariLabelPc === '1' || Boolean(btn.querySelector?.('.header-label-pc'));
+            if (preserveHeaderLabelPc && btn.dataset) {
+                btn.dataset.safariLabelPc = '1';
+            }
+            const labelClass = preserveHeaderLabelPc
+                ? 'header-label-pc small fw-bold'
+                : 'd-none d-md-inline small fw-bold';
+            const padClass = preserveHeaderLabelPc ? 'px-2 px-sm-3' : 'px-3';
 
             btn.setAttribute('data-safari-audio-toggle', '1');
 
             if (!enabled) {
                 btn.setAttribute('data-audio-locked', '0');
                 btn.className = isDark
-                    ? 'btn btn-sm btn-outline-light text-on-brand-muted rounded-pill px-3 d-flex align-items-center gap-1 shadow-sm'
-                    : 'btn btn-sm btn-outline-secondary bg-white text-muted rounded-pill px-3 d-flex align-items-center gap-1 shadow-xs';
-                btn.innerHTML = '<i class="bi bi-volume-mute-fill" aria-hidden="true"></i> <span class="d-none d-md-inline small fw-bold">Sonido OFF</span>';
+                    ? `btn btn-sm btn-outline-light text-on-brand-muted rounded-pill ${padClass} d-flex align-items-center gap-1 shadow-sm`
+                    : `btn btn-sm btn-outline-secondary bg-white text-muted rounded-pill ${padClass} d-flex align-items-center gap-1 shadow-xs`;
+                btn.innerHTML = `<i class="bi bi-volume-mute-fill" aria-hidden="true"></i> <span class="${labelClass}">Sonido OFF</span>`;
                 btn.setAttribute('aria-pressed', 'false');
                 btn.title = 'Alertas sonoras silenciadas. Clic para activar.';
                 return;
@@ -281,8 +281,8 @@
 
             if (!unlocked) {
                 btn.setAttribute('data-audio-locked', '1');
-                btn.className = 'btn btn-sm btn-warning text-dark rounded-pill px-3 d-flex align-items-center gap-1 shadow-sm fw-bold';
-                btn.innerHTML = '<i class="bi bi-volume-up-fill" aria-hidden="true"></i> <span class="d-none d-md-inline small fw-bold">Activar Sonido</span>';
+                btn.className = `btn btn-sm btn-warning text-dark rounded-pill ${padClass} d-flex align-items-center gap-1 shadow-sm fw-bold`;
+                btn.innerHTML = `<i class="bi bi-volume-up-fill" aria-hidden="true"></i> <span class="${labelClass}">Activar Sonido</span>`;
                 btn.setAttribute('aria-pressed', 'true');
                 btn.title = 'Haz clic aquí (o toca la pantalla) para habilitar las alertas de sonido del navegador.';
                 return;
@@ -290,9 +290,9 @@
 
             btn.setAttribute('data-audio-locked', '0');
             btn.className = isDark
-                ? 'btn btn-sm btn-outline-light rounded-pill px-3 d-flex align-items-center gap-1 shadow-sm'
-                : 'btn btn-sm btn-success text-white rounded-pill px-3 d-flex align-items-center gap-1 shadow-xs fw-bold';
-            btn.innerHTML = '<i class="bi bi-volume-up-fill" aria-hidden="true"></i> <span class="d-none d-md-inline small fw-bold">Sonido ON</span>';
+                ? `btn btn-sm btn-outline-light rounded-pill ${padClass} d-flex align-items-center gap-1 shadow-sm`
+                : `btn btn-sm btn-success text-white rounded-pill ${padClass} d-flex align-items-center gap-1 shadow-xs fw-bold`;
+            btn.innerHTML = `<i class="bi bi-volume-up-fill" aria-hidden="true"></i> <span class="${labelClass}">Sonido ON</span>`;
             btn.setAttribute('aria-pressed', 'true');
             btn.title = 'Alerta sonora activa y desbloqueada. Clic para silenciar.';
         }
@@ -368,7 +368,19 @@
 
     const SafariReadyNotifier = (() => {
         const deferredQueue = [];
+        const activeToasts = new Map();
         let modalObserverBound = false;
+        let modalMutationObserver = null;
+        let fallbackModalTimer = null;
+        let isFlushing = false;
+
+        function normalizeKey(item) {
+            return item && item.key ? String(item.key) : '';
+        }
+
+        function isItemRead(key) {
+            return Boolean(key && global.SafariSync?.isRead?.(key));
+        }
 
         function hasOpenModal() {
             return Boolean(document.querySelector('.modal.show, dialog[open], .swal2-container'));
@@ -376,7 +388,7 @@
 
         function announceText(text) {
             if (!text) return;
-            if (typeof document.body.ariaNotify === 'function') {
+            if (typeof document.body?.ariaNotify === 'function') {
                 try {
                     document.body.ariaNotify(text);
                     return;
@@ -385,32 +397,88 @@
             const liveRegion = document.getElementById('safariReadyAriaLive');
             if (liveRegion) {
                 liveRegion.textContent = '';
-                global.requestAnimationFrame(() => {
+                if (typeof global.requestAnimationFrame === 'function') {
+                    global.requestAnimationFrame(() => {
+                        liveRegion.textContent = text;
+                    });
+                } else {
                     liveRegion.textContent = text;
-                });
+                }
+            }
+        }
+
+        function stopModalReplayWatchers() {
+            if (modalMutationObserver) {
+                modalMutationObserver.disconnect();
+                modalMutationObserver = null;
+            }
+            clearTimeout(fallbackModalTimer);
+            fallbackModalTimer = null;
+        }
+
+        function startModalReplayWatchers() {
+            if (deferredQueue.length === 0) {
+                stopModalReplayWatchers();
+                return;
+            }
+            if (typeof MutationObserver === 'function' && document.body && typeof document.body.nodeType === 'number') {
+                if (!modalMutationObserver) {
+                    modalMutationObserver = new MutationObserver(() => {
+                        if (deferredQueue.length === 0) {
+                            stopModalReplayWatchers();
+                            return;
+                        }
+                        if (!hasOpenModal()) {
+                            flushDeferred();
+                        }
+                    });
+                    modalMutationObserver.observe(document.body, {
+                        childList: true,
+                        subtree: true,
+                        attributes: true,
+                        attributeFilter: ['class', 'open'],
+                    });
+                }
+                return;
+            }
+            if (!fallbackModalTimer) {
+                const pollModalClosed = () => {
+                    fallbackModalTimer = null;
+                    if (deferredQueue.length === 0) return;
+                    if (!hasOpenModal()) {
+                        flushDeferred();
+                        return;
+                    }
+                    fallbackModalTimer = setTimeout(pollModalClosed, 350);
+                };
+                fallbackModalTimer = setTimeout(pollModalClosed, 350);
             }
         }
 
         function showToastElement(item) {
+            const key = normalizeKey(item);
             // Un acuse puede terminar mientras este aviso espera el cierre del modal.
-            if (global.SafariSync?.isRead?.(item.key)) return;
+            if (isItemRead(key)) return;
             const region = document.getElementById('safariReadyToastRegion');
             if (!region) return;
 
+            if (key && activeToasts.has(key)) {
+                activeToasts.get(key).dismiss(false);
+            }
+
             const toastEl = document.createElement('div');
-            const toastId = 'safariReadyToast_' + String(item.key || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_');
-            const existing = document.getElementById(toastId);
+            const toastId = 'safariReadyToast_' + String(key || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_');
+            const existing = typeof document.getElementById === 'function' ? document.getElementById(toastId) : null;
             if (existing) {
                 try {
                     if (typeof existing.hidePopover === 'function') existing.hidePopover();
                 } catch (_err) {}
-                existing.remove();
+                if (typeof existing.remove === 'function') existing.remove();
             }
 
             toastEl.id = toastId;
-            toastEl.dataset.readyKeys = String(item.key || '');
+            toastEl.dataset.readyKeys = key;
             toastEl.className = 'safari-ready-toast rounded-4';
-            toastEl.setAttribute('popover', 'manual');
             toastEl.setAttribute('role', 'status');
 
             const header = document.createElement('div');
@@ -437,7 +505,6 @@
             const closeBtn = document.createElement('button');
             closeBtn.type = 'button';
             closeBtn.className = 'btn-close safari-toast-close-btn';
-            closeBtn.setAttribute('aria-label', 'Cerrar aviso de pedido listo');
             closeBtn.setAttribute('aria-label', 'Marcar leído el aviso de pedido listo');
             closeBtn.title = 'Marcar leído';
 
@@ -445,21 +512,30 @@
             header.appendChild(closeBtn);
             toastEl.appendChild(header);
 
-            const priorFocus = document.activeElement;
+            let priorFocus = document.activeElement;
+            let restoreFocusPending = false;
             let hideTimer = null;
 
             function dismissToast(restoreFocusIfFocused) {
                 clearTimeout(hideTimer);
-                const wasFocusedInside = toastEl.contains(document.activeElement);
-                try {
-                    if (typeof toastEl.hidePopover === 'function') {
-                        toastEl.hidePopover();
-                    }
-                } catch (_err) {}
+                if (key && activeToasts.get(key)?.toastEl === toastEl) {
+                    activeToasts.delete(key);
+                }
+                const wasFocusedInside = restoreFocusPending
+                    || (typeof toastEl.contains === 'function' && toastEl.contains(document.activeElement));
                 toastEl.classList.remove('safari-toast-open');
-                toastEl.remove();
-                if (restoreFocusIfFocused && wasFocusedInside && priorFocus && typeof priorFocus.focus === 'function') {
+                if (typeof toastEl.remove === 'function') {
+                    toastEl.remove();
+                }
+                if ((restoreFocusIfFocused || restoreFocusPending)
+                    && wasFocusedInside
+                    && priorFocus
+                    && priorFocus.isConnected !== false
+                    && typeof priorFocus.focus === 'function') {
+                    restoreFocusPending = false;
                     priorFocus.focus();
+                } else if (restoreFocusIfFocused) {
+                    restoreFocusPending = false;
                 }
             }
 
@@ -475,29 +551,41 @@
             }
 
             closeBtn.addEventListener('click', async () => {
+                restoreFocusPending = (typeof toastEl.contains === 'function' && toastEl.contains(document.activeElement))
+                    || document.activeElement === closeBtn;
                 closeBtn.disabled = true;
-                const estacion = String(item.key || '').split(':')[1] || 'TODAS';
-                if (await global.SafariSync.acknowledge(item.pedido_id, estacion)) dismissToast(true);
-                else closeBtn.disabled = false;
+                const estacion = key.split(':')[1] || 'TODAS';
+                if (await global.SafariSync.acknowledge(item.pedido_id, estacion)) {
+                    dismissToast(true);
+                } else {
+                    closeBtn.disabled = false;
+                    if (restoreFocusPending && typeof closeBtn.focus === 'function') {
+                        closeBtn.focus();
+                    }
+                    restoreFocusPending = false;
+                }
             });
             toastEl.addEventListener('mouseenter', () => clearTimeout(hideTimer));
             toastEl.addEventListener('mouseleave', scheduleAutoHide);
-            toastEl.addEventListener('focusin', () => clearTimeout(hideTimer));
+            toastEl.addEventListener('focusin', (ev) => {
+                clearTimeout(hideTimer);
+                if (ev?.relatedTarget
+                    && typeof toastEl.contains === 'function'
+                    && !toastEl.contains(ev.relatedTarget)
+                    && typeof ev.relatedTarget.focus === 'function') {
+                    priorFocus = ev.relatedTarget;
+                }
+            });
             toastEl.addEventListener('focusout', scheduleAutoHide);
 
-            const visibleCount = region.querySelectorAll('.safari-ready-toast').length;
-            if (visibleCount > 0) {
-                toastEl.style.top = `${1 + visibleCount * 5.2}rem`;
+            if (key) {
+                activeToasts.set(key, { toastEl, dismiss: dismissToast });
             }
 
             region.appendChild(toastEl);
-            try {
-                if (typeof toastEl.showPopover === 'function') {
-                    toastEl.showPopover();
-                } else {
-                    toastEl.classList.add('safari-toast-open');
-                }
-            } catch (_err) {
+            if (typeof global.requestAnimationFrame === 'function') {
+                global.requestAnimationFrame(() => toastEl.classList.add('safari-toast-open'));
+            } else {
                 toastEl.classList.add('safari-toast-open');
             }
 
@@ -505,30 +593,105 @@
             scheduleAutoHide();
         }
 
-        function bindModalCloseReplay() {
-            if (modalObserverBound) return;
-            modalObserverBound = true;
-            document.addEventListener('hidden.bs.modal', () => {
-                if (hasOpenModal()) return;
-                while (deferredQueue.length > 0) {
+        function purgeKeys(keys) {
+            const keySet = new Set(Array.isArray(keys) ? keys.map((k) => String(k)) : []);
+            for (let idx = deferredQueue.length - 1; idx >= 0; idx--) {
+                const qKey = normalizeKey(deferredQueue[idx]);
+                if ((qKey && keySet.has(qKey)) || isItemRead(qKey)) {
+                    deferredQueue.splice(idx, 1);
+                }
+            }
+            for (const [k, entry] of Array.from(activeToasts.entries())) {
+                if (keySet.has(k) || isItemRead(k)) {
+                    entry.dismiss(true);
+                }
+            }
+            const region = document.getElementById('safariReadyToastRegion');
+            if (region && typeof region.querySelectorAll === 'function') {
+                region.querySelectorAll('.safari-ready-toast, [id^="safariReadyToast_"]').forEach((toastEl) => {
+                    const domKey = String(toastEl?.dataset?.readyKeys || '');
+                    if (domKey && (keySet.has(domKey) || isItemRead(domKey))) {
+                        if (activeToasts.has(domKey)) activeToasts.get(domKey).dismiss(true);
+                        else if (typeof toastEl.remove === 'function') toastEl.remove();
+                    }
+                });
+            }
+            if (deferredQueue.length === 0) {
+                stopModalReplayWatchers();
+            }
+        }
+
+        function reconcileListos(listosDetalle) {
+            if (!Array.isArray(listosDetalle)) return;
+            const activeKeys = new Set(listosDetalle.map((entry) => normalizeKey(entry)).filter(Boolean));
+            for (let idx = deferredQueue.length - 1; idx >= 0; idx--) {
+                const qKey = normalizeKey(deferredQueue[idx]);
+                if (!qKey || !activeKeys.has(qKey) || isItemRead(qKey)) {
+                    deferredQueue.splice(idx, 1);
+                }
+            }
+            for (const [k, entry] of Array.from(activeToasts.entries())) {
+                if (!activeKeys.has(k) || isItemRead(k)) {
+                    entry.dismiss(true);
+                }
+            }
+            const region = document.getElementById('safariReadyToastRegion');
+            if (region && typeof region.querySelectorAll === 'function') {
+                region.querySelectorAll('.safari-ready-toast, [id^="safariReadyToast_"]').forEach((toastEl) => {
+                    const domKey = String(toastEl?.dataset?.readyKeys || '');
+                    if (!domKey || !activeKeys.has(domKey) || isItemRead(domKey)) {
+                        if (domKey && activeToasts.has(domKey)) activeToasts.get(domKey).dismiss(true);
+                        else if (typeof toastEl.remove === 'function') toastEl.remove();
+                    }
+                });
+            }
+            if (deferredQueue.length === 0) {
+                stopModalReplayWatchers();
+            }
+        }
+
+        function flushDeferred() {
+            if (isFlushing || deferredQueue.length === 0) return;
+            if (hasOpenModal()) return;
+            isFlushing = true;
+            stopModalReplayWatchers();
+            try {
+                while (deferredQueue.length > 0 && !hasOpenModal()) {
                     const nextItem = deferredQueue.shift();
                     showToastElement(nextItem);
                 }
-            });
+            } finally {
+                isFlushing = false;
+                if (deferredQueue.length > 0) {
+                    startModalReplayWatchers();
+                }
+            }
+        }
+
+        function bindModalCloseReplay() {
+            if (modalObserverBound) return;
+            modalObserverBound = true;
+            document.addEventListener('hidden.bs.modal', flushDeferred);
+            document.addEventListener('close', flushDeferred, true);
+            document.addEventListener('safari:aviso-leido', () => purgeKeys([]));
         }
 
         function notifyReady(item) {
             if (!item) return;
-            if (global.SafariSync?.isRead?.(item.key)) return;
+            const key = normalizeKey(item);
+            if (isItemRead(key)) return;
             bindModalCloseReplay();
             if (hasOpenModal()) {
-                deferredQueue.push(item);
+                if (!key || !deferredQueue.some((q) => normalizeKey(q) === key)) {
+                    deferredQueue.push(item);
+                }
+                startModalReplayWatchers();
                 return;
             }
             showToastElement(item);
         }
 
-        return { notifyReady };
+        return { notifyReady, reconcileListos, purgeKeys };
     })();
 
     const SafariSyncBus = (() => {
@@ -558,6 +721,12 @@
         return { publish, subscribe };
     })();
 
+    SafariSyncBus.subscribe((ev) => {
+        if (ev && ev.type === 'aviso_leido') {
+            SafariReadyNotifier?.purgeKeys?.(ev.claves_leidas || []);
+        }
+    });
+
     /**
      * Monitor liviano reutilizable para pantallas POS secundarias (/vendedor/crear-ticket/)
      * que solo necesitan escuchar alertas sonoras y toasts de pedidos listos sin descargar HTML completo.
@@ -582,6 +751,10 @@
             }
 
             async function tick() {
+                if (global.SafariSync?.isSessionExpired?.()) {
+                    clearTimeout(timerId);
+                    return;
+                }
                 if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') {
                     return;
                 }
@@ -597,11 +770,20 @@
                         headers: { 'X-Requested-With': 'XMLHttpRequest' },
                         priority: 'low',
                     });
-                    if (resp.ok) {
+                    if (resp && resp.ok) {
+                        const ct = (resp.headers && typeof resp.headers.get === 'function')
+                            ? String(resp.headers.get('content-type') || '').toLowerCase()
+                            : 'application/json';
+                        if (!ct.includes('application/json')) return;
                         const delta = await resp.json();
                         if (revisionLecturas !== global.SafariSync.revision) return;
+                        if (delta && delta.sesion_expirada) {
+                            global.SafariSync?.handleSessionExpired?.('delta', delta.error || '');
+                            return;
+                        }
                         if (global.SafariSync?.checkLocalChange?.(delta)) return;
                         if (delta.ok && Array.isArray(delta.listos_detalle)) {
+                            SafariReadyNotifier?.reconcileListos?.(delta.listos_detalle);
                             const actuales = new Set(delta.listos_detalle.map((i) => i.key));
                             if (seenKeys === null) {
                                 // Primera lectura establece línea base sin sonar pedidos históricos
@@ -632,7 +814,9 @@
                 } catch (_err) {
                 } finally {
                     inFlight = false;
-                    if (pendingRun) {
+                    if (global.SafariSync?.isSessionExpired?.()) {
+                        clearTimeout(timerId);
+                    } else if (pendingRun) {
                         pendingRun = false;
                         schedule(80);
                     } else {

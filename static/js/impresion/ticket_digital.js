@@ -33,7 +33,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get('auto_print') === '1') {
+    if (urlParams.get('auto_print') === '1' && document.querySelector('[data-safari-action="print"]')) {
         setTimeout(function() {
             window.print();
         }, 500);

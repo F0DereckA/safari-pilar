@@ -14,6 +14,8 @@ function obtenerCsrfTokenMesero() {
 // Aloy & Echo - Ergonomía Táctil y Auditiva Unificada para Salón
 // ==========================================================================
 const STORAGE_AUDIO_MESERO = 'safari_audio_v2_mesero';
+const STORAGE_VISTA_PC_MESERO = 'safari_mesero_vista_pc';
+const STORAGE_TAB_MOVIL_MESERO = 'safari_mesero_mobile_tab';
 
 function reproducirChimeMesero(tipo = 'exito') {
     if (window.SafariAudioAlerts) {
@@ -49,6 +51,70 @@ function inicializarModoSol() {
     });
 }
 
+function actualizarBotonVistaMovil(esMovil) {
+    const btn = document.getElementById('btnToggleVistaMovil');
+    const icon = document.getElementById('iconoVistaMovil');
+    const text = document.getElementById('textoVistaMovil');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', esMovil ? 'true' : 'false');
+    if (text) text.innerText = esMovil ? 'Vista PC' : 'Vista Celular';
+    if (icon) {
+        icon.className = esMovil ? 'bi bi-laptop text-primary' : 'bi bi-phone-fill text-danger';
+    }
+}
+
+function cambiarTabMovil(tab, guardar = true) {
+    const valido = (tab === 'mesas' || tab === 'menu' || tab === 'comanda') ? tab : 'mesas';
+    document.body.setAttribute('data-mobile-tab', valido);
+    document.querySelectorAll('[data-mobile-tab-btn]').forEach((btn) => {
+        const activo = btn.getAttribute('data-mobile-tab-btn') === valido;
+        btn.classList.toggle('active', activo);
+        btn.setAttribute('aria-pressed', activo ? 'true' : 'false');
+    });
+    if (guardar) {
+        try {
+            sessionStorage.setItem(STORAGE_TAB_MOVIL_MESERO, valido);
+        } catch (e) {}
+        const shell = document.getElementById('meseroAppShell');
+        if (shell && typeof shell.scrollTo === 'function') {
+            shell.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        if (typeof window.scrollTo === 'function') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    }
+}
+
+function inicializarModoVistaMesero() {
+    let vistaPc = false;
+    try {
+        vistaPc = localStorage.getItem(STORAGE_VISTA_PC_MESERO) === 'true';
+    } catch (e) {}
+    document.body.classList.toggle('safari-mesero-movil', !vistaPc);
+    actualizarBotonVistaMovil(!vistaPc);
+
+    let tabGuardado = 'mesas';
+    try {
+        const prev = sessionStorage.getItem(STORAGE_TAB_MOVIL_MESERO);
+        if (prev === 'mesas' || prev === 'menu' || prev === 'comanda') {
+            tabGuardado = prev;
+        }
+    } catch (e) {}
+    cambiarTabMovil(tabGuardado, false);
+
+    const btn = document.getElementById('btnToggleVistaMovil');
+    if (btn) {
+        btn.addEventListener('click', () => {
+            const ahoraMovil = document.body.classList.toggle('safari-mesero-movil');
+            actualizarBotonVistaMovil(ahoraMovil);
+            try {
+                localStorage.setItem(STORAGE_VISTA_PC_MESERO, ahoraMovil ? 'false' : 'true');
+            } catch (e) {}
+            vibrarTactil([25]);
+        });
+    }
+}
+
 function leerJsonScriptMesero(docRef, scriptId) {
     const root = docRef || document;
     const el = root.getElementById(scriptId);
@@ -60,23 +126,126 @@ function leerJsonScriptMesero(docRef, scriptId) {
     }
 }
 
-// Cuentas abiertas y pedidos activos en el local (sincronizados en vivo cada 1 segundo)
+// Cuentas abiertas, estado de mesas y pedidos activos en el local (sincronizados en vivo cada 1 segundo)
 let cuentasAbiertas = leerJsonScriptMesero(document, 'cuentasAbiertasData');
+let mesasSalon = leerJsonScriptMesero(document, 'mesasSalonData');
 let pedidosMesaActivos = leerJsonScriptMesero(document, 'pedidosMesaActivosData');
 
 // Estado del Mesero inicializado con la primera mesa real del local
-let mesaSeleccionada = meseroConfig.mesaInicial || { id: 1, identificador: 'Mesa 1', capacidad: 4, estado: 'HABILITADA' };
+let mesaSeleccionada = meseroConfig.mesaInicial || { id: 1, identificador: 'Mesa 1', capacidad: 4, estado: 'HABILITADA', meseroId: null, meseroNombre: '', comensalesActuales: 0 };
 let comensales = 1;
 let carrito = {}; // id -> { id, nombre, precio, destino, cantidad, nota }
 let notasProductos = {}; // id -> string
+const carritosPorMesa = {}; // mesaId -> { carrito, notas, ventaId }
+const enviosPorMesa = new Set();
+let filtrarSoloCapacidadMesas = true;
+
+function guardarBorradorMesaActual() {
+    if (!mesaSeleccionada || !mesaSeleccionada.id) return;
+    const key = String(mesaSeleccionada.id);
+    if (Object.keys(carrito).length === 0 && Object.keys(notasProductos).length === 0) {
+        delete carritosPorMesa[key];
+    } else {
+        // El sondeo puede renovar cuentasAbiertas mientras se prepara la ronda.
+        const ventaId = carritosPorMesa[key]?.ventaId ?? cuentasAbiertas[key]?.venta_id ?? 0;
+        carritosPorMesa[key] = { carrito, notas: notasProductos, ventaId };
+    }
+}
+
+function sincronizarControlesProductoConCarrito() {
+    document.querySelectorAll('.qty-display').forEach(el => {
+        const pid = el.id.replace('qty_', '');
+        el.innerText = carrito[pid]?.cantidad || 0;
+    });
+    document.querySelectorAll('.btn-nota-plato').forEach(btn => {
+        const pid = btn.id.replace('btnNota_', '');
+        const nota = String(notasProductos[pid] || (carrito[pid] ? carrito[pid].nota : '') || '');
+        actualizarBotonNota(pid, nota);
+    });
+}
+
+function mesaAjenaDeOtroMesero(mesaObj = mesaSeleccionada) {
+    if (!mesaObj) return false;
+    const mId = mesaObj.meseroId ? Number(mesaObj.meseroId) : null;
+    const uId = meseroConfig.usuarioActualId ? Number(meseroConfig.usuarioActualId) : null;
+    return Boolean(mId && uId && mId !== uId);
+}
+
+function aplicarFiltroCapacidadMesas() {
+    const btn = document.getElementById('btnToggleFiltroCapacidad');
+    const txt = document.getElementById('textoFiltroCapacidad');
+    const aviso = document.getElementById('avisoFiltroCapacidadMesas');
+    const avisoNum = document.getElementById('avisoCapacidadNum');
+    const cols = document.querySelectorAll('.mesa-grid-col');
+    if (comensales <= 1) {
+        btn?.classList.add('d-none');
+        aviso?.classList.add('d-none');
+        cols.forEach(col => {
+            col.classList.remove('d-none');
+            col.querySelector('.mesa-card')?.classList.remove('mesa-capacidad-menor');
+        });
+        return;
+    }
+    btn?.classList.remove('d-none');
+    btn?.setAttribute('aria-pressed', filtrarSoloCapacidadMesas ? 'true' : 'false');
+    if (txt) {
+        txt.innerText = filtrarSoloCapacidadMesas ? 'Ver todas' : `Solo ≥ ${comensales} pers.`;
+    }
+    let visibles = 0;
+    cols.forEach(col => {
+        const card = col.querySelector('.mesa-card[data-capacidad]');
+        const cap = Number(card?.getAttribute('data-capacidad') || 0);
+        const insuficiente = cap > 0 && cap < comensales;
+        card?.classList.toggle('mesa-capacidad-menor', insuficiente);
+        const seleccionada = Number(col.dataset.mesaCol) === Number(mesaSeleccionada?.id);
+        if (filtrarSoloCapacidadMesas && insuficiente && !seleccionada) {
+            col.classList.add('d-none');
+        } else {
+            col.classList.remove('d-none');
+            if (!insuficiente) visibles++;
+        }
+    });
+    if (aviso) {
+        aviso.classList.toggle('d-none', !(filtrarSoloCapacidadMesas && visibles === 0));
+    }
+    if (avisoNum) {
+        avisoNum.innerText = comensales >= 6 ? '6+' : String(comensales);
+    }
+}
 
 // Seleccionar Mesa en el Mapa
-function seleccionarMesa(id, identificador, capacidad, estado) {
-    mesaSeleccionada = { id, identificador, capacidad, estado };
+function seleccionarMesa(id, identificador, capacidad, estado, meseroId = null, meseroNombre = '', comensalesActuales = 0) {
+    const cambioDeMesa = !mesaSeleccionada || Number(mesaSeleccionada.id) !== Number(id);
+    if (cambioDeMesa && mesaSeleccionada && mesaSeleccionada.id) {
+        guardarBorradorMesaActual();
+    }
+
+    const card = document.getElementById(`cardMesa_${id}`);
+    const meseroIdReal = meseroId !== null && meseroId !== ''
+        ? Number(meseroId)
+        : (card?.getAttribute('data-mesero-id') ? Number(card.getAttribute('data-mesero-id')) : null);
+    const meseroNomReal = meseroNombre || card?.getAttribute('data-mesero-nombre') || '';
+    const comActReal = comensalesActuales || Number(card?.getAttribute('data-comensales-actuales') || 0);
+
+    mesaSeleccionada = {
+        id,
+        identificador,
+        capacidad,
+        estado,
+        meseroId: meseroIdReal,
+        meseroNombre: meseroNomReal,
+        comensalesActuales: comActReal,
+    };
+
+    if (cambioDeMesa) {
+        const borrador = carritosPorMesa[String(id)];
+        carrito = borrador ? borrador.carrito : {};
+        notasProductos = borrador ? borrador.notas : {};
+        sincronizarControlesProductoConCarrito();
+    }
 
     // Marcar visualmente la tarjeta seleccionada
     document.querySelectorAll('.mesa-card').forEach(c => c.classList.remove('mesa-seleccionada'));
-    const card = document.getElementById(`cardMesa_${id}`);
     if (card) card.classList.add('mesa-seleccionada');
 
     // Actualizar textos en la interfaz
@@ -99,8 +268,20 @@ function seleccionarMesa(id, identificador, capacidad, estado) {
     const comandaMesaEl = document.getElementById('comandaMesaNombre');
     if (comandaMesaEl) comandaMesaEl.innerText = identificador;
 
+    const btnIrMenuNom = document.getElementById('btnIrMenuMesaNombre');
+    if (btnIrMenuNom) btnIrMenuNom.innerText = identificador;
+    const stripBadge = document.getElementById('mesaMenuStripBadge');
+    if (stripBadge) stripBadge.innerText = identificador;
+    const stripEstado = document.getElementById('mesaMenuStripEstado');
+    if (stripEstado) {
+        stripEstado.innerText = estado === 'OCUPADA' ? 'Ocupada' : (estado === 'HABILITADA' ? 'Libre' : (estado === 'INACTIVA' ? 'Inactiva' : 'Reservada'));
+    }
+
     // Actualizar vista de cuenta abierta, botones rápidos y comandas activas para esta mesa
     actualizarEstadoCuentaMesa(id);
+    aplicarFiltroCapacidadMesas();
+    renderizarComanda();
+    refrescarBadgesMesasSalon();
 }
 
 function puedeAtenderSalonMesero() {
@@ -118,43 +299,149 @@ function alertarBloqueoCajaMesero() {
     }
 }
 
-function ejecutarAccionMesaRapida(accion) {
+let tomandoRelevo = false;
+async function tomarRelevoMesa() {
+    if (!mesaSeleccionada?.id || tomandoRelevo) return;
+    if (!puedeAtenderSalonMesero()) return alertarBloqueoCajaMesero();
+    tomandoRelevo = true;
+    const boton = document.getElementById('btnTomarRelevoMesa');
+    if (boton) boton.disabled = true;
+    try {
+        const formData = new FormData();
+        formData.append('csrfmiddlewaretoken', obtenerCsrfTokenMesero());
+        formData.append('accion', 'tomar_relevo_mesa');
+        formData.append('mesa_id', mesaSeleccionada.id);
+        formData.append('comensales', comensales);
+        if (mesaSeleccionada.estado === 'RESERVADA') {
+            if (typeof Swal !== 'undefined') {
+                const resRes = await Swal.fire({
+                    icon: 'question',
+                    title: 'Mesa reservada',
+                    text: `${mesaSeleccionada.identificador} figura como RESERVADA. ¿Confirmas sentar a los comensales de la reserva?`,
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, ocupar reserva',
+                    cancelButtonText: 'Cancelar',
+                });
+                if (!resRes.isConfirmed) return;
+                formData.append('confirmar_reserva', '1');
+            }
+        }
+        const fetcher = (typeof window !== 'undefined' && window.SafariSync?.fetch) ? window.SafariSync.fetch : fetch;
+        const resp = await fetcher(window.location.href, {
+            method: 'POST',
+            body: formData,
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.status === 401 || data.sesion_expirada || resp.redirected) {
+            window.SafariSync?.handleSessionExpired?.('relevo_401');
+            return;
+        }
+        if (resp.ok && data.ok) {
+            await autoSincronizarMesasMesero(true);
+            if (typeof swalToast !== 'undefined') {
+                swalToast.fire({ icon: 'success', title: data.mensaje || 'Relevo confirmado.' });
+            }
+        } else if (typeof swalToast !== 'undefined') {
+            swalToast.fire({ icon: 'warning', title: data.error || 'No se pudo tomar el relevo.' });
+        }
+    } catch (e) {
+        if (typeof swalToast !== 'undefined') {
+            swalToast.fire({ icon: 'error', title: 'Error de red al tomar relevo de mesa.' });
+        }
+    } finally {
+        tomandoRelevo = false;
+        if (boton) boton.disabled = false;
+    }
+}
+
+async function ejecutarAccionMesaRapida(accion) {
     if (!mesaSeleccionada || !mesaSeleccionada.id) return;
     if (accion === 'ocupar_mesa' && !puedeAtenderSalonMesero()) {
         alertarBloqueoCajaMesero();
         return;
     }
+
+    let confirmarReserva = false;
+    let confirmarCapacidad = false;
+    let confirmarOtroMesero = false;
+
+    if (accion === 'ocupar_mesa' && typeof Swal !== 'undefined') {
+        if (mesaSeleccionada.estado === 'RESERVADA') {
+            const resRes = await Swal.fire({
+                icon: 'question',
+                title: 'Mesa reservada',
+                text: `${mesaSeleccionada.identificador} está RESERVADA. ¿Confirmas sentar al cliente de la reserva?`,
+                showCancelButton: true,
+                confirmButtonText: 'Sí, sentar reserva',
+                cancelButtonText: 'Cancelar',
+            });
+            if (!resRes.isConfirmed) return;
+            confirmarReserva = true;
+        }
+        if (mesaSeleccionada.capacidad && comensales > mesaSeleccionada.capacidad) {
+            const resCap = await Swal.fire({
+                icon: 'warning',
+                title: 'Capacidad menor',
+                text: `${mesaSeleccionada.identificador} tiene capacidad para ${mesaSeleccionada.capacidad} personas y seleccionaste ${comensales}. ¿Ocupar igual?`,
+                showCancelButton: true,
+                confirmButtonText: 'Ocupar igual',
+                cancelButtonText: 'Elegir otra mesa',
+            });
+            if (!resCap.isConfirmed) return;
+            confirmarCapacidad = true;
+        }
+    }
+
+    if (accion === 'liberar_mesa' && mesaAjenaDeOtroMesero() && typeof Swal !== 'undefined') {
+        const resOtro = await Swal.fire({
+            icon: 'warning',
+            title: `Atendida por ${mesaSeleccionada.meseroNombre}`,
+            text: `¿Confirmas liberar ${mesaSeleccionada.identificador} asignada a ${mesaSeleccionada.meseroNombre}?`,
+            showCancelButton: true,
+            confirmButtonText: 'Sí, liberar',
+            cancelButtonText: 'Cancelar',
+        });
+        if (!resOtro.isConfirmed) return;
+        confirmarOtroMesero = true;
+    }
+
     const form = document.createElement('form');
     form.method = 'POST';
     form.action = window.location.href;
 
-    const csrfInput = document.createElement('input');
-    csrfInput.type = 'hidden';
-    csrfInput.name = 'csrfmiddlewaretoken';
-    csrfInput.value = obtenerCsrfTokenMesero();
-    form.appendChild(csrfInput);
+    const campos = {
+        csrfmiddlewaretoken: obtenerCsrfTokenMesero(),
+        accion,
+        mesa_id: mesaSeleccionada.id,
+        comensales,
+    };
+    if (confirmarReserva) campos.confirmar_reserva = '1';
+    if (confirmarCapacidad) campos.confirmar_capacidad = '1';
+    if (confirmarOtroMesero) campos.confirmar_otro_mesero = '1';
 
-    const accionInput = document.createElement('input');
-    accionInput.type = 'hidden';
-    accionInput.name = 'accion';
-    accionInput.value = accion;
-    form.appendChild(accionInput);
+    Object.entries(campos).forEach(([name, value]) => {
+        const inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = name;
+        inp.value = value;
+        form.appendChild(inp);
+    });
 
-    const mesaInput = document.createElement('input');
-    mesaInput.type = 'hidden';
-    mesaInput.name = 'mesa_id';
-    mesaInput.value = mesaSeleccionada.id;
-    form.appendChild(mesaInput);
+    try {
+        sessionStorage.setItem(STORAGE_TAB_MOVIL_MESERO, 'mesas');
+    } catch (e) {}
 
     document.body.appendChild(form);
     form.submit();
 }
 
-async function marcarPedidoServidoMesero(pedidoId) {
+async function marcarPedidoServidoMesero(pedidoId, estacion) {
     try {
         const formData = new FormData();
         formData.append('pedido_id', pedidoId);
         formData.append('nuevo_estado', 'ENTREGADO');
+        if (estacion && estacion !== 'GENERAL') formData.append('estacion', estacion);
         formData.append('csrfmiddlewaretoken', obtenerCsrfTokenMesero());
 
         const fetcher = (typeof window !== 'undefined' && window.SafariSync?.fetch) ? window.SafariSync.fetch : fetch;
@@ -176,12 +463,14 @@ async function marcarPedidoServidoMesero(pedidoId) {
                 window.SafariSyncBus.publish({
                     type: 'pedido_estado',
                     pedido_id: pedidoId,
-                    nuevo_estado: 'ENTREGADO',
+                    nuevo_estado: data.estado_global,
+                    estacion: data.estacion,
                 });
             }
             await autoSincronizarMesasMesero(true);
             if (typeof swalToast !== 'undefined') {
-                swalToast.fire({ icon: 'success', title: `Comanda #COM-${String(pedidoId).padStart(4, '0')} marcada como servida en mesa.` });
+                const entrega = data.estado_global === 'ENTREGADO' ? 'servida en mesa' : `entrega parcial de ${data.estacion}`;
+                swalToast.fire({ icon: 'success', title: `Comanda #COM-${String(pedidoId).padStart(4, '0')} · ${entrega}.` });
             }
         } else if (typeof swalToast !== 'undefined') {
             swalToast.fire({ icon: 'error', title: data.mensaje || data.error || 'No se pudo marcar la comanda como entregada.' });
@@ -199,7 +488,12 @@ function setComensales(num, btn) {
     comensales = num;
     document.querySelectorAll('.btn-comensal').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    document.getElementById('comandaComensales').innerText = `${num} ${num === 1 ? 'Persona' : 'Personas'}`;
+    const txtPersonas = num >= 6 ? '6+ Personas' : `${num} ${num === 1 ? 'Persona' : 'Personas'}`;
+    document.getElementById('comandaComensales').innerText = txtPersonas;
+    if (num > 1) {
+        filtrarSoloCapacidadMesas = true;
+    }
+    aplicarFiltroCapacidadMesas();
 }
 
 // Helper para sanitizar texto
@@ -214,6 +508,7 @@ function escapeHtml(text) {
 
 // Modificar Cantidad (+ / -)
 function modificarCantidad(id, nombre, precio, destino, delta) {
+    if (enviosPorMesa.has(String(mesaSeleccionada.id))) return;
     if (!carrito[id]) {
         carrito[id] = { id, nombre, precio, destino, cantidad: 0, nota: notasProductos[id] || '' };
     }
@@ -228,7 +523,9 @@ function modificarCantidad(id, nombre, precio, destino, delta) {
     const contador = document.getElementById(`qty_${id}`);
     if (contador) contador.innerText = carrito[id]?.cantidad || 0;
 
+    guardarBorradorMesaActual();
     renderizarComanda();
+    refrescarBadgesMesasSalon();
 }
 
 // Renderizar Lista de Comanda
@@ -284,7 +581,7 @@ function renderizarComanda() {
         });
         container.innerHTML = html;
         const puedeAtender = puedeAtenderSalonMesero();
-        btnDespachar.disabled = !puedeAtender;
+        btnDespachar.disabled = !puedeAtender || enviosPorMesa.has(String(mesaSeleccionada.id));
         if (boxVerTickets) boxVerTickets.style.display = 'block';
 
         const tieneCocina = items.some(it => it.destino === 'COCINA');
@@ -318,10 +615,18 @@ function renderizarComanda() {
         mobileMesa.innerText = `${mesaSeleccionada.identificador} • ${totalItems} ${totalItems === 1 ? 'ítem' : 'ítems'}`;
         mobileTotal.innerText = `$${total.toLocaleString('es-CL')}`;
     }
+    const mobileTabComandaBadge = document.getElementById('mobileTabComandaBadge');
+    if (mobileTabComandaBadge) {
+        mobileTabComandaBadge.innerText = String(totalItems);
+    }
 }
 
 // Desplazamiento fluido hacia la comanda en móvil
 function scrollHaciaComanda() {
+    if (document.body?.classList?.contains('safari-mesero-movil')) {
+        cambiarTabMovil('comanda');
+        return;
+    }
     if (typeof window !== 'undefined' && typeof window.SafariUtils?.scrollHaciaComanda === 'function') {
         return window.SafariUtils.scrollHaciaComanda('#panelComanda');
     }
@@ -333,8 +638,10 @@ function scrollHaciaComanda() {
 
 // Vaciar Comanda
 function vaciarComanda() {
+    if (enviosPorMesa.has(String(mesaSeleccionada.id))) return;
     carrito = {};
     notasProductos = {};
+    guardarBorradorMesaActual();
     document.querySelectorAll('.qty-display').forEach(d => d.innerText = '0');
     document.querySelectorAll('.btn-nota-plato').forEach(b => {
         b.classList.remove('tiene-nota');
@@ -342,6 +649,7 @@ function vaciarComanda() {
         if (span) span.innerText = 'Nota';
     });
     renderizarComanda();
+    refrescarBadgesMesasSalon();
 }
 
 // Modal de Notas Libres
@@ -394,6 +702,7 @@ function quitarNota() {
 }
 
 function guardarNota() {
+    if (enviosPorMesa.has(String(mesaSeleccionada.id))) return;
     const id = document.getElementById('notaProductoId').value;
     const nota = document.getElementById('notaTextoInput').value.trim().slice(0, MAX_NOTA_COMIDA_CHARS);
     notasProductos[id] = nota;
@@ -414,6 +723,7 @@ function guardarNota() {
 
     // Actualizar estilo visual del botón
     actualizarBotonNota(id, nota);
+    guardarBorradorMesaActual();
 
     renderizarComanda();
     const modalEl = document.getElementById('modalNota');
@@ -541,7 +851,9 @@ function abrirModalTickets() {
 }
 
 // Despacho Directo e Instantáneo con Alerta Rápida para Hora Pico
-function enviarComandaDirecta() {
+async function enviarComandaDirecta() {
+    const mesaId = String(mesaSeleccionada.id);
+    if (enviosPorMesa.has(mesaId)) return;
     if (!puedeAtenderSalonMesero()) {
         alertarBloqueoCajaMesero();
         return;
@@ -557,6 +869,62 @@ function enviarComandaDirecta() {
         return;
     }
 
+    let modoAtencion = '';
+    let confirmarReserva = '';
+    let confirmarCapacidad = '';
+
+    if (typeof Swal !== 'undefined') {
+        if (mesaSeleccionada?.estado === 'RESERVADA') {
+            const resRes = await Swal.fire({
+                icon: 'question',
+                title: 'Mesa reservada',
+                text: `${mesaSeleccionada.identificador} figura como RESERVADA. ¿Confirmas sentar a los comensales de la reserva?`,
+                showCancelButton: true,
+                confirmButtonText: 'Sí, sentar y enviar',
+                cancelButtonText: 'Cancelar',
+            });
+            if (!resRes.isConfirmed) return;
+            confirmarReserva = '1';
+        }
+
+        if (
+            mesaSeleccionada?.capacidad
+            && comensales > mesaSeleccionada.capacidad
+            && (mesaSeleccionada.estado === 'HABILITADA' || mesaSeleccionada.estado === 'RESERVADA')
+        ) {
+            const resCap = await Swal.fire({
+                icon: 'warning',
+                title: 'Capacidad menor',
+                text: `${mesaSeleccionada.identificador} tiene capacidad para ${mesaSeleccionada.capacidad} personas y seleccionaste ${comensales}. ¿Enviar igual?`,
+                showCancelButton: true,
+                confirmButtonText: 'Enviar igual',
+                cancelButtonText: 'Cambiar mesa',
+            });
+            if (!resCap.isConfirmed) return;
+            confirmarCapacidad = '1';
+        }
+
+        if (mesaAjenaDeOtroMesero()) {
+            const resOtro = await Swal.fire({
+                icon: 'warning',
+                title: `Mesa atendida por ${mesaSeleccionada.meseroNombre}`,
+                text: `¿Deseas tomar el relevo de ${mesaSeleccionada.identificador} a tu nombre o solo agregar esta ronda colaborando?`,
+                showCancelButton: true,
+                showDenyButton: true,
+                confirmButtonText: 'Tomar Relevo y Enviar',
+                denyButtonText: 'Solo Agregar Ronda',
+                cancelButtonText: 'Cancelar',
+            });
+            if (resOtro.isConfirmed) {
+                modoAtencion = 'relevo';
+            } else if (resOtro.isDenied) {
+                modoAtencion = 'colaborar';
+            } else {
+                return;
+            }
+        }
+    }
+
     // Ocultar modal de vista previa si estaba abierto
     const modalTicketsEl = document.getElementById('modalTickets');
     const modalTicketsInstance = bootstrap.Modal.getInstance(modalTicketsEl);
@@ -564,11 +932,14 @@ function enviarComandaDirecta() {
         modalTicketsInstance.hide();
     }
 
-    const tieneCocina = items.some(i => i.destino === 'COCINA');
-    const tieneBarra = items.some(i => i.destino === 'BARRA');
-    let destinoTexto = 'Cocina y Barra';
-    if (tieneCocina && !tieneBarra) destinoTexto = 'Cocina';
-    else if (!tieneCocina && tieneBarra) destinoTexto = 'Barra';
+    if (mesaId !== String(mesaSeleccionada.id) || enviosPorMesa.has(mesaId)) return;
+    const ventaId = carritosPorMesa[mesaSeleccionada.id]?.ventaId;
+    if (ventaId !== (cuentasAbiertas[mesaSeleccionada.id]?.venta_id ?? 0)) {
+        const aviso = 'La cuenta cambió. No se envió la comanda. Revisa la mesa y vacía el borrador antes de crear otro.';
+        if (typeof Swal !== 'undefined') Swal.fire({ icon: 'warning', text: aviso });
+        else window.alert(aviso);
+        return;
+    }
 
     const btnDespachar = document.getElementById('btnDespacharComanda');
     if (btnDespachar) {
@@ -576,19 +947,14 @@ function enviarComandaDirecta() {
         btnDespachar.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Enviando a preparar...';
     }
 
-    // Notificación rápida Toast para no detener el ritmo en salón
-    if (typeof swalToast !== 'undefined') {
-        swalToast.fire({
-            icon: 'success',
-            title: `¡Pedido enviado a preparar a ${destinoTexto}!`
-        });
-    }
-
-    reproducirChimeMesero('exito');
-    vibrarTactil([50, 70, 50]);
-
     // Disparar envío formal de comanda
-    ejecutarEnvioComandaForm();
+    enviosPorMesa.add(mesaId);
+    try {
+        await ejecutarEnvioComandaForm({ ventaId, modoAtencion, confirmarReserva, confirmarCapacidad });
+    } finally {
+        enviosPorMesa.delete(mesaId);
+        renderizarComanda();
+    }
 }
 
 function confirmarYAtenderOtra() {
@@ -598,16 +964,13 @@ function confirmarYAtenderOtra() {
 // Cola Local Offline Resiliente de Comandas para Meseros (Pérdidas de Wi-Fi en Terreno)
 const CLAVE_COLA_OFFLINE = 'safari_mesero_offline_queue';
 
-function guardarComandaOffline(mesaId, mesaNombre, itemsArray) {
-    let cola = [];
-    try {
-        cola = JSON.parse(localStorage.getItem(CLAVE_COLA_OFFLINE) || '[]');
-    } catch (e) {
-        cola = [];
-    }
+function guardarComandaOffline(mesaId, mesaNombre, itemsArray, ventaId, opciones) {
+    const cola = JSON.parse(localStorage.getItem(CLAVE_COLA_OFFLINE) || '[]');
     const comandaOffline = {
         id_temp: 'OFF-' + Date.now(),
         mesa_id: mesaId,
+        venta_id: ventaId,
+        opciones,
         mesa_nombre: mesaNombre,
         items: itemsArray,
         fecha_hora: new Date().toISOString()
@@ -634,15 +997,26 @@ async function sincronizarColaOfflineMesero() {
         console.log(`[Safari Mesero] Sincronizando ${cola.length} comandas guardadas offline...`);
         const csrfToken = obtenerCsrfTokenMesero();
         const fallidas = [];
+        const avisosImpresion = [];
         let sesionExpiradaDetectada = false;
 
         for (let idx = 0; idx < cola.length; idx++) {
             const comanda = cola[idx];
+            if (comanda.revisar_cuenta || comanda.venta_id == null) {
+                fallidas.push({ ...comanda, revisar_cuenta: true });
+                continue;
+            }
             try {
                 const formData = new FormData();
                 formData.append('csrfmiddlewaretoken', csrfToken);
                 formData.append('accion', 'enviar_comanda');
                 formData.append('mesa_id', comanda.mesa_id);
+                formData.append('venta_id', comanda.venta_id);
+                for (const [campo, valor] of Object.entries(comanda.opciones || {})) {
+                    if (['comensales', 'modo_atencion', 'confirmar_reserva', 'confirmar_capacidad'].includes(campo)) {
+                        formData.append(campo, valor);
+                    }
+                }
                 formData.append('items_json', JSON.stringify(comanda.items));
 
                 const resp = await fetch(window.location.href, {
@@ -670,7 +1044,10 @@ async function sincronizarColaOfflineMesero() {
                 }
 
                 if (!resp.ok || (!data.ok && data.status !== 'ok')) {
+                    if (data.cuenta_cambiada) comanda.revisar_cuenta = true;
                     fallidas.push(comanda);
+                } else if (data.aviso_impresion) {
+                    avisosImpresion.push(data.aviso_impresion);
                 }
             } catch (err) {
                 fallidas.push(comanda);
@@ -679,7 +1056,7 @@ async function sincronizarColaOfflineMesero() {
 
         if (fallidas.length === 0) {
             localStorage.removeItem(CLAVE_COLA_OFFLINE);
-            if (typeof swalToast !== 'undefined') {
+            if (!avisosImpresion.length && typeof swalToast !== 'undefined') {
                 swalToast.fire({
                     icon: 'success',
                     title: `¡Conexión restaurada! Se sincronizaron ${cola.length} comanda(s) guardadas offline.`
@@ -688,12 +1065,24 @@ async function sincronizarColaOfflineMesero() {
             autoSincronizarMesasMesero(true);
         } else {
             localStorage.setItem(CLAVE_COLA_OFFLINE, JSON.stringify(fallidas));
+            const revisar = fallidas.filter(c => c.revisar_cuenta);
+            if (revisar.length && typeof swalToast !== 'undefined') {
+                swalToast.fire({
+                    icon: 'warning',
+                    title: 'Comandas sin enviar. Verifica las cuentas de ' + revisar.map(c => c.mesa_nombre).join(', '),
+                });
+            }
             if (sesionExpiradaDetectada && typeof swalToast !== 'undefined') {
                 swalToast.fire({
                     icon: 'warning',
                     title: `Sesión expirada: se resguardaron ${fallidas.length} comanda(s) offline pendientes. Inicia sesión para reintentar.`
                 });
             }
+        }
+        if (avisosImpresion.length) {
+            const text = avisosImpresion.join('\n');
+            if (typeof Swal !== 'undefined') Swal.fire({ icon: 'warning', title: 'Comandas registradas con impresión pendiente', text });
+            else window.alert(text);
         }
     } finally {
         colaOfflineSyncEnCurso = false;
@@ -707,94 +1096,112 @@ document.addEventListener('DOMContentLoaded', () => {
     if (navigator.onLine) sincronizarColaOfflineMesero();
 });
 
-function ejecutarEnvioComandaForm() {
-    const itemsArray = Object.values(carrito).map(it => ({
-        id: it.id,
-        nombre: it.nombre,
-        cantidad: it.cantidad,
-        precio: it.precio,
-        destino: it.destino,
-        nota: it.nota || ''
-    }));
+async function ejecutarEnvioComandaForm(opts) {
+    const mesaId = String(mesaSeleccionada.id);
+    const items = Object.values(carrito);
+    const opciones = { comensales };
+    if (opts.modoAtencion) opciones.modo_atencion = opts.modoAtencion;
+    if (opts.confirmarReserva) opciones.confirmar_reserva = opts.confirmarReserva;
+    if (opts.confirmarCapacidad) opciones.confirmar_capacidad = opts.confirmarCapacidad;
 
-    // Si el mesero está sin conexión en el parque Safari, guardar en cola local resiliente
-    if (!navigator.onLine) {
-        const guardada = guardarComandaOffline(mesaSeleccionada.id, mesaSeleccionada.identificador, itemsArray);
-        swalToast.fire({
-            icon: 'warning',
-            title: `⚠️ Sin conexión a la red local. Comanda guardada en tu tableta. Se enviará automáticamente al reconectar.`
-        });
-        vaciarComanda();
+    const sinConexion = !navigator.onLine;
+    let datos;
+    try {
+        if (sinConexion) {
+            guardarComandaOffline(mesaId, mesaSeleccionada.identificador, items, opts.ventaId, opciones);
+        } else {
+            const form = new FormData();
+            const campos = {
+                csrfmiddlewaretoken: obtenerCsrfTokenMesero(), accion: 'enviar_comanda',
+                mesa_id: mesaId, venta_id: opts.ventaId, items_json: JSON.stringify(items), ...opciones,
+            };
+            Object.entries(campos).forEach(([campo, valor]) => form.append(campo, valor));
+            const respuesta = await window.SafariSync.fetch(window.location.href, {
+                method: 'POST', body: form,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            });
+            if (respuesta.status === 401 || respuesta.redirected) {
+                window.SafariSync.handleSessionExpired('comanda_401');
+                return;
+            }
+            datos = await respuesta.json();
+            if (!respuesta.ok || !datos.ok) {
+                if (typeof swalToast !== 'undefined') {
+                    swalToast.fire({ icon: 'warning', title: datos.error || 'No se pudo registrar la comanda. Revisa el borrador.' });
+                }
+                return;
+            }
+        }
+    } catch (error) {
+        const aviso = sinConexion ? 'No se pudo guardar en la tableta. Conservamos el borrador.'
+            : 'No se confirmó el envío. Verifica la cuenta antes de reintentar.';
+        if (typeof swalToast !== 'undefined') {
+            swalToast.fire({ icon: 'warning', title: aviso });
+        }
         return;
     }
 
-    // Enviar datos al backend para persistir la comanda y tickets
-    const form = document.createElement('form');
-    form.method = 'POST';
-    form.action = window.location.href;
-
-    const csrfInput = document.createElement('input');
-    csrfInput.type = 'hidden';
-    csrfInput.name = 'csrfmiddlewaretoken';
-    csrfInput.value = obtenerCsrfTokenMesero();
-    form.appendChild(csrfInput);
-
-    const accionInput = document.createElement('input');
-    accionInput.type = 'hidden';
-    accionInput.name = 'accion';
-    accionInput.value = 'enviar_comanda';
-    form.appendChild(accionInput);
-
-    const mesaInput = document.createElement('input');
-    mesaInput.type = 'hidden';
-    mesaInput.name = 'mesa_id';
-    mesaInput.value = mesaSeleccionada.id;
-    form.appendChild(mesaInput);
-
-    const itemsInput = document.createElement('input');
-    itemsInput.type = 'hidden';
-    itemsInput.name = 'items_json';
-    itemsInput.value = JSON.stringify(itemsArray);
-    form.appendChild(itemsInput);
-
-    document.body.appendChild(form);
-    form.submit();
+    // Mientras la petición está en curso el mesero puede atender otra mesa.
+    delete carritosPorMesa[mesaId];
+    if (mesaId === String(mesaSeleccionada.id)) {
+        carrito = {};
+        notasProductos = {};
+        sincronizarControlesProductoConCarrito();
+        cambiarTabMovil('mesas');
+    }
+    refrescarBadgesMesasSalon();
+    if (sinConexion) {
+        if (typeof swalToast !== 'undefined') {
+            swalToast.fire({ icon: 'warning', title: 'Comanda guardada en la tableta. Se enviará al reconectar.' });
+        }
+        return;
+    }
+    window.SafariSyncBus?.publish({ type: 'pedido_estado', pedido_id: datos.pedido_id });
+    if (typeof swalToast !== 'undefined') {
+        swalToast.fire({ icon: datos.aviso_impresion ? 'warning' : 'success', title: datos.aviso_impresion || datos.mensaje });
+    }
+    reproducirChimeMesero('exito');
+    vibrarTactil([50, 70, 50]);
+    await autoSincronizarMesasMesero(true);
 }
 
-// Filtro por Categoría
 function filtrarCategoria(cat, btn) {
-    if (typeof window !== 'undefined' && typeof window.SafariUtils?.filtrarCategoria === 'function') {
-        window.SafariUtils.filtrarCategoria(cat, btn, {
-            btnSelector: '.filter-cat-btn',
-            itemSelector: '.item-plato',
-            categoryAttr: 'data-cat',
-        });
-    }
-    if (!btn || !btn.classList.contains('active')) {
-        document.querySelectorAll('.filter-cat-btn').forEach(b => b.classList.remove('active'));
-        if (btn) btn.classList.add('active');
-        document.querySelectorAll('.item-plato').forEach(card => {
-            const itemCat = card.getAttribute('data-cat');
-            if (cat === 'todos' || itemCat === cat) {
-                card.classList.remove('d-none');
-            } else {
-                card.classList.add('d-none');
-            }
-        });
-    }
+    document.querySelectorAll('.filter-cat-btn').forEach(b => {
+        const activa = btn ? b === btn : b.dataset.filterCat === cat;
+        b.classList.toggle('active', activa);
+        b.setAttribute('aria-pressed', String(activa));
+    });
+    filtrarTextoPlatos();
 }
 
-// Filtro por Texto
 function filtrarTextoPlatos() {
     const query = document.getElementById('buscadorPlatos').value.toLowerCase().trim();
+    const categoria = document.querySelector('.filter-cat-btn.active')?.dataset.filterCat || 'todos';
+    let visibles = 0;
     document.querySelectorAll('.item-plato').forEach(card => {
-        const nombre = card.getAttribute('data-nombre') || '';
-        if (!query || nombre.includes(query)) {
-            card.classList.remove('d-none');
-        } else {
-            card.classList.add('d-none');
-        }
+        const coincide = (categoria === 'todos' || card.dataset.cat === categoria)
+            && (card.dataset.nombre || '').toLowerCase().includes(query);
+        card.classList.toggle('d-none', !coincide);
+        if (coincide) visibles++;
     });
+    document.getElementById('sinResultadosPlatos')?.classList.toggle('d-none', visibles > 0);
+}
+
+function retirarAgotadosDeBorradores(disponibles) {
+    guardarBorradorMesaActual();
+    let cambio = false;
+    for (const [mesaId, borrador] of Object.entries(carritosPorMesa)) {
+        for (const id of new Set([...Object.keys(borrador.carrito), ...Object.keys(borrador.notas)])) {
+            if (disponibles.has(id)) continue;
+            delete borrador.carrito[id];
+            delete borrador.notas[id];
+            cambio = true;
+        }
+        if (!Object.keys(borrador.carrito).length && !Object.keys(borrador.notas).length) {
+            delete carritosPorMesa[mesaId];
+        }
+    }
+    return cambio;
 }
 
 function refrescarBadgesMesasSalon() {
@@ -809,12 +1216,27 @@ function refrescarBadgesMesasSalon() {
             if (totalEl) totalEl.innerText = `$${Number(cuenta.total || 0).toLocaleString('es-CL')}`;
         } else if (pedidosActivos.length > 0) {
             cardInfo.style.display = 'block';
-            const tieneListo = pedidosActivos.some(p => p.estado === 'LISTO');
+            const tieneListo = pedidosActivos.some(p => p.estaciones_listas?.length);
             if (totalEl) totalEl.innerText = tieneListo ? '¡Listo p/ Servir!' : `${pedidosActivos.length} comanda(s)`;
         } else {
             cardInfo.style.display = 'none';
         }
+
+        const cartInfo = document.getElementById(`cartMesaInfo_${mId}`);
+        const cartQtyEl = document.getElementById(`cartMesaQty_${mId}`);
+        if (cartInfo && cartQtyEl) {
+            const mapaCart = (mesaSeleccionada && String(mesaSeleccionada.id) === mId)
+                ? carrito
+                : (carritosPorMesa[mId]?.carrito || {});
+            const qty = Object.values(mapaCart).reduce((acc, it) => acc + (Number(it.cantidad) || 0), 0);
+            cartQtyEl.innerText = String(qty);
+            cartInfo.classList.toggle('d-none', qty === 0);
+        }
     });
+    const badgeLibres = document.getElementById('mobileTabMesasBadge');
+    if (badgeLibres) {
+        badgeLibres.innerText = String(document.querySelectorAll('.mesa-card[data-estado="HABILITADA"]').length);
+    }
 }
 
 // Funciones de Gestión de Cuenta Abierta, Botones Rápidos y Comandas Activas de Mesa
@@ -845,6 +1267,23 @@ function actualizarEstadoCuentaMesa(mesaId) {
     }
     if (btnLiberar) {
         btnLiberar.style.display = (mesaSeleccionada && mesaSeleccionada.estado === 'OCUPADA' && !cuenta) ? 'inline-block' : 'none';
+    }
+
+    const respBadge = document.getElementById('mesaResponsableBadge');
+    const respTexto = document.getElementById('mesaResponsableTexto');
+    const btnRelevo = document.getElementById('btnTomarRelevoMesa');
+    if (respBadge && respTexto) {
+        if (mesaSeleccionada && mesaSeleccionada.estado === 'OCUPADA' && mesaSeleccionada.meseroId) {
+            const esMia = meseroConfig.usuarioActualId && Number(mesaSeleccionada.meseroId) === Number(meseroConfig.usuarioActualId);
+            respTexto.innerText = esMia ? 'Atendida por ti' : `Atiende ${mesaSeleccionada.meseroNombre || 'Colega'}`;
+            respBadge.className = esMia
+                ? 'badge bg-primary-subtle text-primary-emphasis border border-primary-subtle px-2 py-1 rounded-pill fw-bold'
+                : 'badge bg-danger-subtle text-danger-emphasis border border-danger-subtle px-2 py-1 rounded-pill fw-bold';
+            if (btnRelevo) btnRelevo.classList.toggle('d-none', esMia);
+        } else {
+            respBadge.classList.add('d-none');
+            if (btnRelevo) btnRelevo.classList.add('d-none');
+        }
     }
 
     if (cuenta) {
@@ -898,9 +1337,12 @@ function actualizarEstadoCuentaMesa(mesaId) {
             pedidosActivos.forEach(pa => {
                 let estadoBadge = '';
                 let btnServir = '';
-                if (pa.estado === 'LISTO') {
+                if (pa.estaciones_listas?.length) {
                     estadoBadge = '<span class="badge bg-success text-white">¡LISTO PARA SERVIR!</span>';
-                    btnServir = `<button type="button" class="btn btn-sm btn-success rounded-pill fw-bold px-3" data-servir-pedido-id="${pa.pedido_id}"><i class="bi bi-check2-all me-1" aria-hidden="true"></i>Servir en Mesa</button>`;
+                    btnServir = pa.estaciones_listas.map(estacion => {
+                        const etiqueta = { COCINA: 'Cocina', BARRA: 'Barra', GENERAL: 'en Mesa' }[estacion];
+                        return `<button type="button" class="btn btn-sm btn-success rounded-pill fw-bold px-3" data-servir-pedido-id="${pa.pedido_id}" data-estacion="${escapeHtml(estacion)}"><i class="bi bi-check2-all me-1" aria-hidden="true"></i>Servir ${etiqueta}</button>`;
+                    }).join(' ');
                 } else if (pa.estado === 'EN_PREPARACION') {
                     estadoBadge = '<span class="badge bg-primary text-white">En Preparación</span>';
                 } else {
@@ -986,11 +1428,11 @@ function actualizarTotalConRedondeo() {
     const iva = Math.round(montoBase * 19 / 119);
 
     let propina = 0;
-    let pctEfectivo = 0;
+    let pctEfectivo = '';
     if (meseroPctSeleccionado === 'custom') {
         const customVal = Math.max(0, parseFloat(document.getElementById('meseroCustomTipInput')?.value) || 0);
         propina = Math.round(customVal);
-        pctEfectivo = montoBase > 0 ? Math.round((propina / montoBase) * 100) : 0;
+        pctEfectivo = '';
     } else {
         pctEfectivo = Number(meseroPctSeleccionado) || 0;
         propina = Math.round(montoBase * (pctEfectivo / 100));
@@ -998,7 +1440,7 @@ function actualizarTotalConRedondeo() {
 
     const totalSinRedondeo = Math.round(montoBase + propina);
     let ajusteRedondeo = 0;
-    if (metodo === 'EFECTIVO' && totalSinRedondeo > 5) {
+    if (metodo === 'EFECTIVO' && totalSinRedondeo > 5 && !cuenta.moneda_fisica) {
         const resto = totalSinRedondeo % 10;
         if (resto >= 1 && resto <= 5) {
             ajusteRedondeo = -resto;
@@ -1015,7 +1457,7 @@ function actualizarTotalConRedondeo() {
     const hidPct = document.getElementById('meseroPorcentajePropina');
     const hidMonto = document.getElementById('meseroMontoPropina');
     const hidIncluir = document.getElementById('meseroIncluirPropina');
-    if (hidPct) hidPct.value = pctEfectivo;
+    if (hidPct) hidPct.value = pctEfectivo === '' ? '' : String(pctEfectivo);
     if (hidMonto) hidMonto.value = Math.round(propina);
     if (hidIncluir) hidIncluir.value = propina > 0 ? '1' : '0';
 
@@ -1048,7 +1490,7 @@ function actualizarTotalConRedondeo() {
                 badgeMonto.innerText = `${ajusteRedondeo > 0 ? '+' : ''}$${ajusteRedondeo} CLP`;
                 badgeMonto.className = ajusteRedondeo > 0 ? 'badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill fw-bold' : 'badge bg-info-subtle text-info-emphasis border border-info-subtle rounded-pill fw-bold';
             } else {
-                txtDetalle.innerText = 'Monto exacto a la decena (sin redondeo).';
+                txtDetalle.innerText = cuenta.moneda_fisica ? 'Promoción de moneda física. Cobro exacto.' : 'Cobro exacto sin redondeo.';
                 badgeMonto.innerText = '$0 CLP';
                 badgeMonto.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill fw-bold';
             }
@@ -1059,9 +1501,25 @@ function actualizarTotalConRedondeo() {
     }
 }
 
-function abrirModalCerrarCuenta() {
+async function abrirModalCerrarCuenta() {
     const cuenta = cuentasAbiertas[mesaSeleccionada.id] || cuentasAbiertas[String(mesaSeleccionada.id)];
     if (!cuenta) return;
+
+    let confirmarOtro = '';
+    if (mesaAjenaDeOtroMesero() && typeof Swal !== 'undefined') {
+        const resOtro = await Swal.fire({
+            icon: 'warning',
+            title: `Mesa atendida por ${mesaSeleccionada.meseroNombre}`,
+            text: `¿Confirmas cobrar y cerrar ${mesaSeleccionada.identificador} asignada a ${mesaSeleccionada.meseroNombre}?`,
+            showCancelButton: true,
+            confirmButtonText: 'Sí, ir a cobrar',
+            cancelButtonText: 'Cancelar',
+        });
+        if (!resOtro.isConfirmed) return;
+        confirmarOtro = '1';
+    }
+    const hidOtro = document.getElementById('modalCerrarConfirmOtro');
+    if (hidOtro) hidOtro.value = confirmarOtro;
 
     const inputParcial = document.getElementById('inputMontoPagoParcial');
     if (inputParcial) inputParcial.value = '';
@@ -1090,7 +1548,7 @@ function abrirModalCerrarCuenta() {
     modal.show();
 }
 
-function abrirModalReasignarMesa() {
+async function abrirModalReasignarMesa() {
     const cuenta = cuentasAbiertas[mesaSeleccionada.id] || cuentasAbiertas[String(mesaSeleccionada.id)];
     if (!cuenta) {
         if (typeof swalToast !== 'undefined') {
@@ -1102,16 +1560,74 @@ function abrirModalReasignarMesa() {
         return;
     }
 
+    let confirmarOtro = '';
+    if (mesaAjenaDeOtroMesero() && typeof Swal !== 'undefined') {
+        const resOtro = await Swal.fire({
+            icon: 'warning',
+            title: `Mesa atendida por ${mesaSeleccionada.meseroNombre}`,
+            text: `¿Confirmas reasignar ${mesaSeleccionada.identificador} que atiende ${mesaSeleccionada.meseroNombre}?`,
+            showCancelButton: true,
+            confirmButtonText: 'Sí, reasignar',
+            cancelButtonText: 'Cancelar',
+        });
+        if (!resOtro.isConfirmed) return;
+        confirmarOtro = '1';
+    }
+
     document.getElementById('modalReasignarOrigenId').value = mesaSeleccionada.id;
     document.getElementById('modalReasignarOrigenNom').innerText = mesaSeleccionada.identificador;
     document.getElementById('modalReasignarRondasBadge').innerText = `${cuenta.rondas} ${cuenta.rondas === 1 ? 'Ronda' : 'Rondas'}`;
     document.getElementById('modalReasignarTotalTexto').innerText = `$${cuenta.total.toLocaleString('es-CL')}`;
+    const hidOtro = document.getElementById('modalReasignarConfirmOtro');
+    if (hidOtro) hidOtro.value = confirmarOtro;
+    const hidCap = document.getElementById('modalReasignarConfirmCap');
+    if (hidCap) hidCap.value = '';
+    const comensalesAtencion = Number(mesaSeleccionada.comensalesActuales || 0) || (comensales > 1 ? comensales : 0);
+    const hidCom = document.getElementById('modalReasignarComensales');
+    if (hidCom) hidCom.value = comensalesAtencion ? String(comensalesAtencion) : '';
 
     const selectDestino = document.getElementById('modalReasignarDestinoSelect');
     if (selectDestino) {
-        Array.from(selectDestino.options).forEach(opt => {
-            opt.disabled = (Number(opt.value) === Number(mesaSeleccionada.id));
-        });
+        const listaMesas = Object.values(mesasSalon || {});
+        if (listaMesas.length > 0) {
+            selectDestino.innerHTML = '<option value="" disabled selected>-- Elige una mesa libre --</option>';
+            const ordenadas = [...listaMesas]
+                .filter(m => Number(m.id) !== Number(mesaSeleccionada.id))
+                .sort((a, b) => {
+                    const dispA = a.estado === 'HABILITADA' ? 0 : 1;
+                    const dispB = b.estado === 'HABILITADA' ? 0 : 1;
+                    if (dispA !== dispB) return dispA - dispB;
+                    const aptaA = (!comensalesAtencion || a.capacidad >= comensalesAtencion) ? 0 : 1;
+                    const aptaB = (!comensalesAtencion || b.capacidad >= comensalesAtencion) ? 0 : 1;
+                    if (aptaA !== aptaB) return aptaA - aptaB;
+                    return Number(a.capacidad || 0) - Number(b.capacidad || 0);
+                });
+            ordenadas.forEach(m => {
+                const opt = document.createElement('option');
+                opt.value = String(m.id);
+                opt.setAttribute('data-capacidad', String(m.capacidad || 0));
+                if (m.estado === 'HABILITADA') {
+                    const corta = comensalesAtencion && m.capacidad < comensalesAtencion;
+                    opt.textContent = corta
+                        ? `${m.identificador} (${m.capacidad} pers. - Menor al grupo de ${comensalesAtencion})`
+                        : `${m.identificador} (Capacidad: ${m.capacidad} pers.) - Libre`;
+                } else if (m.estado === 'OCUPADA') {
+                    opt.disabled = true;
+                    opt.textContent = `${m.identificador} (Ocupada${m.mesero_asignado_nombre ? ` - ${m.mesero_asignado_nombre}` : ''})`;
+                } else if (m.estado === 'RESERVADA') {
+                    opt.disabled = true;
+                    opt.textContent = `${m.identificador} (Reservada)`;
+                } else {
+                    opt.disabled = true;
+                    opt.textContent = `${m.identificador} (Inactiva / Mantenimiento)`;
+                }
+                selectDestino.appendChild(opt);
+            });
+        } else {
+            Array.from(selectDestino.options).forEach(opt => {
+                opt.disabled = (Number(opt.value) === Number(mesaSeleccionada.id));
+            });
+        }
         selectDestino.value = '';
     }
 
@@ -1180,7 +1696,48 @@ document.addEventListener('DOMContentLoaded', () => {
 
     refrescarBadgesMesasSalon();
     if (mesaSeleccionada && mesaSeleccionada.id) {
-        seleccionarMesa(mesaSeleccionada.id, mesaSeleccionada.identificador, mesaSeleccionada.capacidad, mesaSeleccionada.estado);
+        seleccionarMesa(
+            mesaSeleccionada.id,
+            mesaSeleccionada.identificador,
+            mesaSeleccionada.capacidad,
+            mesaSeleccionada.estado,
+            mesaSeleccionada.meseroId ?? null,
+            mesaSeleccionada.meseroNombre || '',
+            mesaSeleccionada.comensalesActuales || 0
+        );
+    }
+    aplicarFiltroCapacidadMesas();
+
+    document.getElementById('btnToggleFiltroCapacidad')?.addEventListener('click', () => {
+        filtrarSoloCapacidadMesas = !filtrarSoloCapacidadMesas;
+        aplicarFiltroCapacidadMesas();
+    });
+
+    const formReasignar = document.getElementById('formReasignarMesa');
+    if (formReasignar) {
+        formReasignar.addEventListener('submit', async (e) => {
+            const hidCap = document.getElementById('modalReasignarConfirmCap');
+            if (hidCap && hidCap.value === '1') return;
+            const sel = document.getElementById('modalReasignarDestinoSelect');
+            const opt = sel?.options?.[sel.selectedIndex];
+            const capDest = Number(opt?.getAttribute('data-capacidad') || 0);
+            const grupo = Number(document.getElementById('modalReasignarComensales')?.value || 0);
+            if (capDest && grupo && capDest < grupo && typeof Swal !== 'undefined') {
+                e.preventDefault();
+                const resCap = await Swal.fire({
+                    icon: 'warning',
+                    title: 'Capacidad menor en destino',
+                    text: `La mesa elegida tiene ${capDest} asientos y hay ${grupo} comensales. ¿Confirmar traslado igual?`,
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, trasladar igual',
+                    cancelButtonText: 'Elegir otra',
+                });
+                if (resCap.isConfirmed && hidCap) {
+                    hidCap.value = '1';
+                    formReasignar.submit();
+                }
+            }
+        });
     }
 
     // Delegación CSP-compliant: mapa de mesas (click y teclado Enter/Space)
@@ -1192,7 +1749,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const ident = card.getAttribute('data-identificador') || '';
             const cap = Number(card.getAttribute('data-capacidad') || 0);
             const est = card.getAttribute('data-estado') || '';
-            seleccionarMesa(id, ident, cap, est);
+            const mId = card.getAttribute('data-mesero-id');
+            const mNom = card.getAttribute('data-mesero-nombre') || '';
+            const comAct = Number(card.getAttribute('data-comensales-actuales') || 0);
+            seleccionarMesa(id, ident, cap, est, mId ? Number(mId) : null, mNom, comAct);
         };
         contenedorMesas.addEventListener('click', (e) => {
             const card = e.target.closest('.mesa-card[data-mesa-id]');
@@ -1255,7 +1815,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const btnServir = e.target.closest('[data-servir-pedido-id]');
             if (btnServir && !btnServir.disabled) {
                 btnServir.disabled = true;
-                marcarPedidoServidoMesero(Number(btnServir.getAttribute('data-servir-pedido-id'))).finally(() => {
+                marcarPedidoServidoMesero(Number(btnServir.getAttribute('data-servir-pedido-id')), btnServir.dataset.estacion).finally(() => {
                     btnServir.disabled = false;
                 });
             }
@@ -1271,7 +1831,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 e.preventDefault();
                 const submitBtn = form.querySelector('button[type="submit"]');
                 if (submitBtn) submitBtn.disabled = true;
-                marcarPedidoServidoMesero(pid).finally(() => {
+                marcarPedidoServidoMesero(pid, form.elements.estacion?.value).finally(() => {
                     if (submitBtn) submitBtn.disabled = false;
                 });
             }
@@ -1280,7 +1840,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Filtros, buscador, comensales y acciones generales de Mesero
     document.getElementById('buscadorPlatos')?.addEventListener('input', filtrarTextoPlatos);
-    document.getElementById('buscadorPlatos')?.addEventListener('keyup', filtrarTextoPlatos);
+    filtrarTextoPlatos();
 
     document.querySelectorAll('[data-mesa-rapida]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1313,11 +1873,24 @@ document.addEventListener('DOMContentLoaded', () => {
         'print': () => window.print(),
         'detalle-a-reasignar': () => pasarDeDetalleAReasignar(),
         'detalle-a-cobro': () => pasarDeDetalleACobro(),
+        'tomar-relevo': () => tomarRelevoMesa(),
     };
     document.querySelectorAll('[data-mesero-action]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const fn = accionesMesero[btn.getAttribute('data-mesero-action')];
             if (fn) fn();
+        });
+    });
+
+    document.querySelectorAll('[data-mobile-tab-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            cambiarTabMovil(btn.getAttribute('data-mobile-tab-btn'));
+        });
+    });
+
+    document.querySelectorAll('[data-mobile-tab-go]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            cambiarTabMovil(btn.getAttribute('data-mobile-tab-go'));
         });
     });
 });
@@ -1332,13 +1905,8 @@ let seenReadyKeysMesero = null;
 function inicializarSeenReadyKeysMesero() {
     if (seenReadyKeysMesero !== null) return;
     seenReadyKeysMesero = new Set();
-    document.querySelectorAll('#contenedorCampanaListos input[name="pedido_id"]').forEach(inp => {
-        const pid = Number(inp.value);
-        if (pid) {
-            seenReadyKeysMesero.add(`${pid}:COCINA`);
-            seenReadyKeysMesero.add(`${pid}:BARRA`);
-            seenReadyKeysMesero.add(`${pid}:GENERAL`);
-        }
+    document.querySelectorAll('#contenedorCampanaListos [data-ready-keys]').forEach(aviso => {
+        aviso.dataset.readyKeys.split(',').filter(Boolean).forEach(key => seenReadyKeysMesero.add(key));
     });
 }
 
@@ -1383,10 +1951,6 @@ async function autoSincronizarMesasMesero(forzar = false) {
         syncPendienteMesero = true;
         return;
     }
-    if (!forzar && (document.querySelector('.modal.show') || document.querySelector('.swal2-container'))) {
-        programarSyncMesero();
-        return;
-    }
     sincronizandoMesas = true;
 
     try {
@@ -1422,7 +1986,8 @@ async function autoSincronizarMesasMesero(forzar = false) {
             debeActualizar = forzar;
         }
 
-        if (!debeActualizar) {
+        // El delta retira avisos anulados incluso durante un diálogo. Diferir solo el HTML.
+        if (!debeActualizar || (!forzar && document.querySelector('.modal.show, .swal2-container'))) {
             return;
         }
 
@@ -1462,24 +2027,19 @@ async function autoSincronizarMesasMesero(forzar = false) {
             });
             document.querySelectorAll(selector).forEach(btn => {
                 if (!ids.has(btn.dataset.qtyId)) {
-                    const goneId = btn.dataset.qtyId;
                     btn.closest('.item-plato')?.remove();
-                    if (goneId && carrito[goneId]) {
-                        delete carrito[goneId];
-                        if (typeof renderizarCarrito === 'function') renderizarCarrito();
-                    }
                     cambioCarta = true;
                 }
             });
-            if (cambioCarta) {
-                const catActivaBtn = document.querySelector?.('.filter-cat-btn.active');
-                const catActiva = catActivaBtn?.getAttribute?.('data-filter-cat') || 'todos';
-                if (catActiva !== 'todos') {
-                    filtrarCategoria(catActiva, catActivaBtn);
-                } else if (document.getElementById('buscadorPlatos')?.value) {
-                    filtrarTextoPlatos();
+            if (retirarAgotadosDeBorradores(ids)) {
+                sincronizarControlesProductoConCarrito();
+                renderizarComanda();
+                refrescarBadgesMesasSalon();
+                if (typeof swalToast !== 'undefined') {
+                    swalToast.fire({icon: 'warning', title: 'Se retiraron productos agotados. Revisa los borradores de las mesas.'});
                 }
             }
+            if (cambioCarta) filtrarTextoPlatos();
         }
         if (typeof nuevaConfigMesero.puedeAtenderSalon === 'boolean') {
             meseroConfig.puedeAtenderSalon = nuevaConfigMesero.puedeAtenderSalon;
@@ -1499,6 +2059,7 @@ async function autoSincronizarMesasMesero(forzar = false) {
             renderizarComanda();
         }
         cuentasAbiertas = leerJsonScriptMesero(doc, 'cuentasAbiertasData');
+        mesasSalon = leerJsonScriptMesero(doc, 'mesasSalonData');
         pedidosMesaActivos = leerJsonScriptMesero(doc, 'pedidosMesaActivosData');
 
         // 2. Actualizar KPIs superiores de mesas libres / ocupadas
@@ -1524,6 +2085,9 @@ async function autoSincronizarMesasMesero(forzar = false) {
             actualMapa.innerHTML = nuevoMapa.innerHTML;
             document.querySelectorAll('.mesa-card').forEach(c => c.classList.remove('mesa-seleccionada'));
             refrescarBadgesMesasSalon();
+            if (typeof aplicarFiltroCapacidadMesas === 'function') {
+                aplicarFiltroCapacidadMesas();
+            }
         }
 
         // 5. Refrescar estado en vivo de la mesa actualmente seleccionada por el mesero
@@ -1533,6 +2097,14 @@ async function autoSincronizarMesasMesero(forzar = false) {
                 cardSel.classList.add('mesa-seleccionada');
                 const nuevoEstado = cardSel.getAttribute('data-estado') || mesaSeleccionada.estado;
                 mesaSeleccionada.estado = nuevoEstado;
+                const nuevoMeseroId = cardSel.getAttribute('data-mesero-id');
+                mesaSeleccionada.meseroId = nuevoMeseroId ? Number(nuevoMeseroId) : null;
+                mesaSeleccionada.meseroNombre = cardSel.getAttribute('data-mesero-nombre') || '';
+                mesaSeleccionada.comensalesActuales = Number(cardSel.getAttribute('data-comensales-actuales') || 0);
+                const stripEstado = document.getElementById('mesaMenuStripEstado');
+                if (stripEstado) {
+                    stripEstado.innerText = nuevoEstado === 'OCUPADA' ? 'Ocupada' : (nuevoEstado === 'HABILITADA' ? 'Libre' : (nuevoEstado === 'INACTIVA' ? 'Inactiva' : 'Reservada'));
+                }
                 const estadoSpan = document.getElementById('mesaActivaEstado');
                 if (estadoSpan) {
                     if (nuevoEstado === 'HABILITADA') {
@@ -1683,11 +2255,13 @@ function inicializarAudioYBusMesero() {
 
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
+        inicializarModoVistaMesero();
         inicializarModoSol();
         inicializarMonitorRedSalón();
         inicializarAudioYBusMesero();
     });
 } else {
+    inicializarModoVistaMesero();
     inicializarModoSol();
     inicializarMonitorRedSalón();
     inicializarAudioYBusMesero();

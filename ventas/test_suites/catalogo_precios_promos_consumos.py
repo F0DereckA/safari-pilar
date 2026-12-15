@@ -283,7 +283,7 @@ class CatalogoPosicionamientoYPromocionesTests(SafariDemoTestCase):
                 self.client.force_login(self.mesero_user)
                 r_m_bad = self.client.post(
                     reverse('mesero') + f"?local_id={self.pv_central.id}",
-                    {'accion': 'enviar_comanda', 'mesa_id': mesa_a.id, 'items_json': json.dumps([{'id': prod_rej.id, 'cantidad': 1}])},
+                    {'accion': 'enviar_comanda', 'venta_id': 0, 'mesa_id': mesa_a.id, 'items_json': json.dumps([{'id': prod_rej.id, 'cantidad': 1}])},
                     follow=True,
                 )
                 self.assertContains(r_m_bad, msg_esp)
@@ -575,7 +575,7 @@ class PreciosEspecialesConveniosPropinasYConsumosTests(SafariDemoTestCase):
         self.client.force_login(self.mesero_user)
         self.client.post(
             reverse('mesero') + f"?local_id={self.pv_central.id}",
-            {'accion': 'enviar_comanda', 'mesa_id': mesa.id, 'items_json': json.dumps([{'id': self.prod_9000.id, 'cantidad': 1, 'precio': 100}])},
+            {'accion': 'enviar_comanda', 'venta_id': 0, 'mesa_id': mesa.id, 'items_json': json.dumps([{'id': self.prod_9000.id, 'cantidad': 1, 'precio': 100}])},
             follow=True,
         )
         v_mesero = Venta.objects.filter(mesa=mesa, estado='ABIERTA').first()

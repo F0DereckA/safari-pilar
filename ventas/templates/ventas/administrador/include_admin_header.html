@@ -231,7 +231,7 @@
                             <div class="p-2 rounded-3 border-start border-3 {% if not a.leida %}border-danger bg-danger-subtle bg-opacity-10{% else %}border-secondary bg-light{% endif %}" id="alerta-item-{{ a.id }}">
                                 <div class="d-flex justify-content-between align-items-center mb-1">
                                     <span class="badge bg-secondary text-white rounded-pill px-2" style="font-size: 0.65rem;">
-                                        {{ a.punto_venta_origen.nombre }} &rarr; {{ a.punto_venta_destino.nombre }}
+                                        {{ a.punto_venta_origen.nombre|default:"Sin Asignar" }} &rarr; {{ a.punto_venta_destino.nombre|default:"Sin Asignar" }}
                                     </span>
                                     <small class="text-muted" style="font-size: 0.7rem;">{{ a.fecha_hora|date:"H:i" }}</small>
                                 </div>

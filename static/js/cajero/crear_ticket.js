@@ -46,6 +46,48 @@ let sincronizandoStockPos = false;
 let syncStockPosPendiente = false;
 let ultimoEventoSyncStockPos = null;
 
+function sincronizarOpcionesSelectEnSitio(actualSelect, nuevoSelect) {
+    if (!actualSelect || !nuevoSelect) return { cambio: false, valorPerdido: false };
+    if (actualSelect.innerHTML.trim() === nuevoSelect.innerHTML.trim()) {
+        return { cambio: false, valorPerdido: false };
+    }
+    const valorPrevio = actualSelect.value;
+    const nuevasOpts = Array.from(nuevoSelect.options || []);
+    const existentesPorValor = new Map();
+    Array.from(actualSelect.options || []).forEach(opt => {
+        if (opt.value) existentesPorValor.set(opt.value, opt);
+    });
+
+    const frag = document.createDocumentFragment();
+    nuevasOpts.forEach(nuevaOpt => {
+        const val = nuevaOpt.value;
+        const existente = val ? existentesPorValor.get(val) : null;
+        if (existente) {
+            existente.textContent = nuevaOpt.textContent;
+            existente.disabled = nuevaOpt.disabled;
+            if (nuevaOpt.dataset && nuevaOpt.dataset.estado !== undefined) {
+                existente.dataset.estado = nuevaOpt.dataset.estado;
+            }
+            frag.appendChild(existente);
+        } else {
+            frag.appendChild(nuevaOpt.cloneNode(true));
+        }
+    });
+    actualSelect.replaceChildren(frag);
+
+    let valorPerdido = false;
+    if (valorPrevio) {
+        const sigueDisponible = Array.from(actualSelect.options || []).some(o => o.value === valorPrevio && !o.disabled);
+        if (sigueDisponible) {
+            actualSelect.value = valorPrevio;
+        } else {
+            actualSelect.value = '';
+            valorPerdido = true;
+        }
+    }
+    return { cambio: true, valorPerdido };
+}
+
 async function sincronizarDisponibilidadPos(ev) {
     ultimoEventoSyncStockPos = ev || null;
     const localActual = document.body?.dataset?.safariLocalId || '';
@@ -78,7 +120,27 @@ async function sincronizarDisponibilidadPos(ev) {
                     ofertasPos.length = 0;
                     parsedOfertas.forEach(o => ofertasPos.push(o));
                 }
-            } catch (_err) {}
+            } catch (error) {
+                console.error('No se pudieron sincronizar las ofertas del POS.', error);
+            }
+        }
+
+        const activeEl = document.activeElement;
+        const focoCarrito = activeEl?.dataset?.cartQtyId
+            ? `[data-cart-qty-id="${activeEl.dataset.cartQtyId}"][data-cart-qty-delta="${activeEl.dataset.cartQtyDelta}"]`
+            : null;
+        let focoTarjetaSelector = null;
+        if (activeEl && contActual.contains(activeEl)) {
+            const qtyAttr = activeEl.getAttribute('data-qty-id');
+            const qtyDeltaAttr = activeEl.getAttribute('data-qty-delta');
+            const notaAttr = activeEl.getAttribute('data-nota-cajero-id');
+            if (qtyAttr && qtyDeltaAttr) {
+                focoTarjetaSelector = `[data-qty-id="${qtyAttr}"][data-qty-delta="${qtyDeltaAttr}"]`;
+            } else if (notaAttr) {
+                focoTarjetaSelector = `[data-nota-cajero-id="${notaAttr}"]`;
+            } else if (activeEl.id) {
+                focoTarjetaSelector = `#${activeEl.id}`;
+            }
         }
 
         const agotados = [];
@@ -100,8 +162,11 @@ async function sincronizarDisponibilidadPos(ev) {
             }
         });
 
+        let reemplazoCardConFoco = false;
         Object.keys(nuevoCatalogo).forEach(id => {
             productos[id] = nuevoCatalogo[id];
+            const pesaje = pesosBalanzaCajero[id];
+            if (pesaje) pesaje.precioCalculado = precioPesajePos(productos[id].precio_base, pesaje.gramos);
             if (cantidades[id] === undefined) cantidades[id] = 0;
             const selector = `#contenedorProductos [data-id="${id}"]`;
             const actual = contActual.querySelector(selector);
@@ -110,7 +175,9 @@ async function sincronizarDisponibilidadPos(ev) {
                 if (!actual) {
                     contActual.appendChild(nuevo);
                 } else if (actual.innerHTML.trim() !== nuevo.innerHTML.trim()) {
+                    const teniaFoco = Boolean(activeEl && actual.contains(activeEl));
                     actual.replaceWith(nuevo);
+                    if (teniaFoco) reemplazoCardConFoco = true;
                 }
                 const qty = document.getElementById(`qty-${id}`);
                 if (qty) qty.innerText = cantidades[id] || 0;
@@ -118,8 +185,26 @@ async function sincronizarDisponibilidadPos(ev) {
             }
         });
 
+        if (reemplazoCardConFoco && focoTarjetaSelector) {
+            const nuevoFoco = contActual.querySelector(focoTarjetaSelector);
+            if (nuevoFoco && typeof nuevoFoco.focus === 'function') {
+                nuevoFoco.focus({ preventScroll: true });
+            }
+        }
+
+        const actualSelectMesa = document.getElementById('pos_mesa_id');
+        const nuevoSelectMesa = doc.getElementById('pos_mesa_id');
+        if (actualSelectMesa && nuevoSelectMesa) {
+            sincronizarOpcionesSelectEnSitio(actualSelectMesa, nuevoSelectMesa);
+        }
+
+        if (typeof BalanzaDigital !== 'undefined' && typeof BalanzaDigital.refrescarProductos === 'function') {
+            BalanzaDigital.refrescarProductos();
+        }
+
         aplicarFiltros();
         actualizarResumen();
+        if (focoCarrito) document.querySelector(focoCarrito)?.focus({ preventScroll: true });
 
         if (agotados.length > 0 && typeof swalWarningBootstrap !== 'undefined') {
             swalWarningBootstrap.fire({
@@ -141,10 +226,13 @@ async function sincronizarDisponibilidadPos(ev) {
 
 window.SafariSyncBus?.subscribe((ev) => {
     if (!ev) return;
-    const esStock = ev.type === 'stock_producto'
+    const debeSincronizar = ev.type === 'stock_producto'
         || ev.type === 'stock_actualizado'
-        || ev.tipo === 'stock_actualizado';
-    if (esStock) {
+        || ev.tipo === 'stock_actualizado'
+        || ev.type === 'mesa_estado'
+        || ev.type === 'nueva_comanda'
+        || ev.type === 'venta_anulada';
+    if (debeSincronizar) {
         sincronizarDisponibilidadPos(ev);
     }
 });
@@ -495,9 +583,11 @@ function calcularSubtotalItemJS(prod, qty) {
         promoTexto = `Precio Rebajado`;
 
     } else if (prod.tipo_oferta === 'DESCUENTO_PCT' && prod.descuento_pct > 0) {
-        subtotal = qty * Number(prod.precio);
+        const pct = Math.min(100, Math.max(0, Number(prod.descuento_pct || 0)));
+        const factor = (100 - pct) / 100;
+        subtotal = Math.max(0, Math.round(qty * (base * factor)));
         ahorro = Math.max(0, (qty * base) - subtotal);
-        promoTexto = `${Math.round(prod.descuento_pct)}% Dcto.`;
+        promoTexto = `${Math.round(pct)}% Dcto.`;
 
     } else if (prod.tipo_oferta === 'SEGUNDA_PCT') {
         const pct = Number(prod.descuento_pct || 50);
@@ -567,9 +657,143 @@ function aplicaConvenioInstitucional(id) {
 
 function ahorroConvenioLinea(id, cantidad, subtotal, balanza) {
     if (!aplicaConvenioInstitucional(id)) return 0;
-    const tarifa = convenioActivo.precio_convenio;
+    const tarifa = Number(convenioActivo.precio_convenio || 0);
     const unitario = balanza ? Math.max(1, Math.round(tarifa * balanza.gramos / 1000)) : tarifa;
-    return subtotal - unitario * cantidad;
+    return Math.max(0, subtotal - (unitario * cantidad));
+}
+
+function calcularLineaEfectivaPos(id, qty) {
+    const prod = productos[id];
+    const q = Number(qty || 0);
+    if (!prod || q <= 0) {
+        return {
+            subtotalCatalogo: 0,
+            subtotalEfectivo: 0,
+            ahorroConvenio: 0,
+            esBalanza: false,
+            promoTexto: '',
+            ahorroPromo: 0,
+            balanzaItem: null,
+        };
+    }
+    const balanzaItem = pesosBalanzaCajero[id] || null;
+    const calc = balanzaItem
+        ? { subtotal: balanzaItem.precioCalculado * q, promoTexto: `Balanza ${balanzaItem.gramos}g`, ahorro: 0 }
+        : calcularSubtotalItemJS(prod, q);
+    let subtotalCatalogo = calc.subtotal;
+    let subtotalEfectivo = calc.subtotal;
+    let ahorroConvenio = 0;
+
+    if (aplicaConvenioInstitucional(id)) {
+        const tarifa = Number(convenioActivo.precio_convenio || 0);
+        const unitario = balanzaItem ? Math.max(1, Math.round(tarifa * balanzaItem.gramos / 1000)) : tarifa;
+        const subtotalConv = Math.round(unitario * q);
+        if (subtotalConv <= subtotalCatalogo) {
+            ahorroConvenio = subtotalCatalogo - subtotalConv;
+        } else {
+            subtotalCatalogo = subtotalConv;
+            ahorroConvenio = 0;
+        }
+        subtotalEfectivo = subtotalConv;
+    }
+
+    return {
+        subtotalCatalogo,
+        subtotalEfectivo,
+        ahorroConvenio,
+        esBalanza: Boolean(balanzaItem),
+        promoTexto: aplicaConvenioInstitucional(id) && !balanzaItem ? '' : calc.promoTexto,
+        ahorroPromo: aplicaConvenioInstitucional(id) ? 0 : calc.ahorro || 0,
+        balanzaItem,
+    };
+}
+
+function _calcularBaseOfertaPos(op, baseParaDesc) {
+    const segunda = op.tipo_campana === 'SEGUNDA_UNIDAD';
+    if (segunda && op.precio_segunda_unidad == null) return 0;
+    if (!segunda && !op.producto_especifico_id && !op.categoria_aplicable_id) {
+        return Math.max(0, baseParaDesc);
+    }
+    let montoObjetivo = 0;
+    for (const [id, qty] of Object.entries(cantidades)) {
+        const q = Number(qty || 0);
+        if (q <= 0 || !productos[id]) continue;
+        const prod = productos[id];
+        if (op.producto_especifico_id && Number(prod.id) !== Number(op.producto_especifico_id)) continue;
+        if (op.categoria_aplicable_id && Number(prod.categoria_id) !== Number(op.categoria_aplicable_id)) continue;
+        const linea = calcularLineaEfectivaPos(id, q);
+        if (segunda) {
+            const pares = Math.floor(q / 2);
+            if (!pares) continue;
+            const objetivo = (q - pares) * Number(prod.precio_base ?? prod.precio) + pares * op.precio_segunda_unidad;
+            montoObjetivo += Math.max(0, linea.subtotalEfectivo - objetivo);
+        } else {
+            montoObjetivo += linea.subtotalEfectivo;
+        }
+    }
+    return Math.min(Math.max(0, baseParaDesc), Math.max(0, montoObjetivo));
+}
+
+function calcularDescuentoOfertaPos(baseParaDesc, metodoParaPromo) {
+    let descMedioPago = 0;
+    let ofertaMedioPagoAplicada = null;
+    if (baseParaDesc > 0 && Array.isArray(ofertasPos)) {
+        for (const op of ofertasPos) {
+            if (op.medio_pago_requerido === 'TODOS' || op.medio_pago_requerido === metodoParaPromo) {
+                const baseCamp = _calcularBaseOfertaPos(op, baseParaDesc);
+                if (baseCamp <= 0) continue;
+                if (op.monto_minimo_compra > 0 && baseParaDesc < op.monto_minimo_compra) {
+                    continue;
+                }
+                let candDesc = op.tipo_campana === 'SEGUNDA_UNIDAD'
+                    ? Math.round(baseCamp)
+                    : Math.round(baseCamp * (op.descuento_porcentaje / 100));
+                if (op.tope_descuento_clp > 0 && candDesc > op.tope_descuento_clp) {
+                    candDesc = op.tope_descuento_clp;
+                }
+                candDesc = Math.min(Math.max(0, candDesc), baseCamp);
+                if (candDesc > descMedioPago) {
+                    descMedioPago = candDesc;
+                    ofertaMedioPagoAplicada = op;
+                }
+            }
+        }
+    }
+    return { descMedioPago, ofertaMedioPagoAplicada };
+}
+
+function tieneLineaPromoMonedaFisicaPos(esDescFuncionario) {
+    if (esDescFuncionario) return false;
+    return Object.entries(cantidades).some(([prodId, qty]) => {
+        const q = Number(qty || 0);
+        if (q <= 0) return false;
+        const p = productos[prodId];
+        if (!p) return false;
+        const bal = pesosBalanzaCajero[prodId];
+        if (aplicaConvenioInstitucional(prodId)) {
+            const tarifa = Number(convenioActivo.precio_convenio);
+            const unitario = bal ? Math.max(1, Math.round(tarifa * bal.gramos / 1000)) : tarifa;
+            return unitario === 1 || unitario === 5;
+        }
+        if (bal) {
+            return bal.precioCalculado === 1 || bal.precioCalculado === 5;
+        }
+        if (p.tipo_oferta === 'SEGUNDA_1') {
+            const p2 = Number(p.precio_oferta !== null && p.precio_oferta !== undefined ? p.precio_oferta : 1);
+            return q >= 2 && (p2 === 1 || p2 === 5);
+        }
+        if (p.tipo_oferta === 'PRECIO_FIJO') {
+            const pf = Number(p.precio_oferta);
+            return pf === 1 || pf === 5;
+        }
+        if (p.tipo_oferta === 'CANTIDAD_MINIMA') {
+            const minCant = Number(p.cantidad_minima_oferta || 2);
+            const po = Number(p.precio_oferta);
+            return q >= minCant && (po === 1 || po === 5);
+        }
+        const precioUnit = Number(p.precio || 0);
+        return precioUnit === 1 || precioUnit === 5;
+    });
 }
 
 function calcularBonificacionConvenio(subtotal, ahorroInstitucional) {
@@ -578,7 +802,7 @@ function calcularBonificacionConvenio(subtotal, ahorroInstitucional) {
         case 'DESAYUNO_INCLUIDO': return subtotal;
         case 'DESCUENTO_PORCENTAJE': return Math.round(subtotal * convenioActivo.valor_descuento / 100);
         case 'DESCUENTO_MONTO': return Math.min(subtotal, Math.round(convenioActivo.valor_descuento));
-        default: return ahorroInstitucional;
+        default: return Math.max(0, ahorroInstitucional);
     }
 }
 
@@ -608,16 +832,12 @@ function actualizarResumen() {
             totalItems += qty;
 
             const prod = productos[id];
-
-            const balanzaItem = pesosBalanzaCajero[id];
-            const calc = balanzaItem
-                ? { subtotal: balanzaItem.precioCalculado * qty, promoTexto: `Balanza ${balanzaItem.gramos}g`, ahorro: 0, esBalanza: true }
-                : calcularSubtotalItemJS(prod, qty);
-
-            const subtotal = calc.subtotal;
+            const linea = calcularLineaEfectivaPos(id, qty);
+            const balanzaItem = linea.balanzaItem;
+            const subtotal = linea.subtotalCatalogo;
 
             total += subtotal;
-            ahorroInstitucional += ahorroConvenioLinea(id, qty, subtotal, balanzaItem);
+            ahorroInstitucional += linea.ahorroConvenio;
 
 
 
@@ -633,11 +853,11 @@ function actualizarResumen() {
 
                     <div class="fw-bold text-dark" style="font-size: 0.9rem;">${escapeHtml(prod.nombre)}</div>
 
-                    ${calc.promoTexto ? `
+                    ${linea.promoTexto ? `
 
-                        <div class="badge ${calc.esBalanza ? 'bg-info text-dark' : 'bg-danger text-white'} mb-1" style="font-size: 0.72rem;">
+                        <div class="badge ${linea.esBalanza ? 'bg-info text-dark' : 'bg-danger text-white'} mb-1" style="font-size: 0.72rem;">
 
-                            <i class="bi ${calc.esBalanza ? 'bi-speedometer2' : 'bi-fire'} me-1"></i>${escapeHtml(calc.promoTexto)}${calc.ahorro > 0 ? ` (Ahorro: ${formatearMoneda(calc.ahorro)})` : ''}
+                            <i class="bi ${linea.esBalanza ? 'bi-speedometer2' : 'bi-fire'} me-1"></i>${escapeHtml(linea.promoTexto)}${linea.ahorroPromo > 0 ? ` (Ahorro: ${formatearMoneda(linea.ahorroPromo)})` : ''}
 
                         </div>
 
@@ -653,7 +873,7 @@ function actualizarResumen() {
 
                     ` : ''}
 
-                    <small class="text-muted">${balanzaItem ? `${qty} x ${balanzaItem.gramos}g (${formatearMoneda(prod.precio_base || prod.precio)}/kg)` : `${qty} x ${formatearMoneda(prod.precio)}`}</small>
+                    <small class="text-muted">${balanzaItem ? `${qty} x ${balanzaItem.gramos}g (${formatearMoneda(prod.precio_base || prod.precio)}/kg)` : `${qty} x ${formatearMoneda(aplicaConvenioInstitucional(id) && linea.ahorroConvenio === 0 ? Math.round(linea.subtotalEfectivo / qty) : prod.precio)}`}</small>
 
                 </div>
 
@@ -747,7 +967,7 @@ function actualizarResumen() {
 
     // Cálculo de Descuento Huésped / Cabaña QR (Tarea 7)
 
-    const montoBonificado = esDescFuncionario ? 0 : calcularBonificacionConvenio(total, ahorroInstitucional);
+    const montoBonificado = esDescFuncionario ? 0 : Math.max(0, calcularBonificacionConvenio(total, ahorroInstitucional));
 
     const filaDesc = document.getElementById('filaDescuentoConvenio');
 
@@ -755,7 +975,7 @@ function actualizarResumen() {
 
 
 
-    if (!esDescFuncionario && convenioActivo && total > 0) {
+    if (!esDescFuncionario && convenioActivo && total > 0 && (convenioActivo.tipo !== 'CONVENIO_INSTITUCIONAL' || montoBonificado > 0)) {
 
         if (filaDesc && montoDescSpan) {
 
@@ -763,7 +983,7 @@ function actualizarResumen() {
 
             filaDesc.classList.add('d-flex');
 
-            montoDescSpan.innerText = `${montoBonificado < 0 ? '+' : '-'}${formatearMoneda(Math.abs(montoBonificado))}`;
+            montoDescSpan.innerText = `-${formatearMoneda(montoBonificado)}`;
 
         }
 
@@ -816,51 +1036,15 @@ function actualizarResumen() {
 
 
     const metodoSeleccionado = modoCobroMesa === 'ABIERTA'
-        ? 'DEBITO'
+        ? 'EFECTIVO'
         : (document.querySelector('input[name="pos_metodo_pago"]:checked')?.value || 'EFECTIVO');
 
     // Descuento reactivo por medio de pago o convenio tarjeta
-    let descMedioPago = 0;
-    let ofertaMedioPagoAplicada = null;
     const subtotalDespuesFunc = esDescFuncionario ? Math.max(0, totalBaseLista - montoDescFuncionario) : total;
     const baseParaDesc = Math.max(0, subtotalDespuesFunc - montoBonificado);
-    function _calcularBaseOfertaPos(op, baseParaDesc) {
-        if (!op.producto_especifico_id && !op.categoria_aplicable_id) {
-            return baseParaDesc;
-        }
-        let montoObjetivo = 0;
-        for (const [id, qty] of Object.entries(cantidades)) {
-            const q = Number(qty || 0);
-            if (q <= 0 || !productos[id]) continue;
-            const prod = productos[id];
-            if (op.producto_especifico_id && Number(prod.id) !== Number(op.producto_especifico_id)) continue;
-            if (op.categoria_aplicable_id && Number(prod.categoria_id) !== Number(op.categoria_aplicable_id)) continue;
-            const balanzaItem = pesosBalanzaCajero[id];
-            const precioUnit = balanzaItem ? balanzaItem.precioCalculado : Number(prod.precio || prod.precio_base || 0);
-            montoObjetivo += Math.round(precioUnit * q);
-        }
-        return Math.min(baseParaDesc, montoObjetivo);
-    }
-
-    if (!esDescFuncionario && baseParaDesc > 0 && Array.isArray(ofertasPos)) {
-        for (const op of ofertasPos) {
-            if (op.medio_pago_requerido === 'TODOS' || op.medio_pago_requerido === metodoSeleccionado) {
-                const baseCamp = _calcularBaseOfertaPos(op, baseParaDesc);
-                if (baseCamp <= 0) continue;
-                if (op.monto_minimo_compra > 0 && baseParaDesc < op.monto_minimo_compra) {
-                    continue;
-                }
-                let candDesc = Math.round(baseCamp * (op.descuento_porcentaje / 100));
-                if (op.tope_descuento_clp > 0 && candDesc > op.tope_descuento_clp) {
-                    candDesc = op.tope_descuento_clp;
-                }
-                if (candDesc > descMedioPago) {
-                    descMedioPago = candDesc;
-                    ofertaMedioPagoAplicada = op;
-                }
-            }
-        }
-    }
+    const { descMedioPago, ofertaMedioPagoAplicada } = esDescFuncionario
+        ? { descMedioPago: 0, ofertaMedioPagoAplicada: null }
+        : calcularDescuentoOfertaPos(baseParaDesc, modoCobroMesa === 'ABIERTA' ? null : metodoSeleccionado);
 
     const filaDescTarjeta = document.getElementById('filaDescuentoTarjeta');
     const labelDescTarjeta = document.getElementById('labelDescuentoTarjeta');
@@ -872,7 +1056,10 @@ function actualizarResumen() {
             filaDescTarjeta.classList.add('d-flex');
             if (labelDescTarjeta) {
                 const nombreCorto = ofertaMedioPagoAplicada.banco_convenio || ofertaMedioPagoAplicada.nombre || 'Promo';
-                labelDescTarjeta.innerText = `Promo ${nombreCorto} (${Math.round(ofertaMedioPagoAplicada.descuento_porcentaje)}%):`;
+                const beneficio = ofertaMedioPagoAplicada.tipo_campana === 'SEGUNDA_UNIDAD'
+                    ? `2ª a ${formatearMoneda(ofertaMedioPagoAplicada.precio_segunda_unidad)}`
+                    : `${ofertaMedioPagoAplicada.descuento_porcentaje}%`;
+                labelDescTarjeta.innerText = `Promo ${nombreCorto} (${beneficio}):`;
             }
             montoDescTarjeta.innerText = `-${formatearMoneda(descMedioPago)}`;
         }
@@ -899,14 +1086,11 @@ function actualizarResumen() {
 
 
     // Detección de promo con monedas físicas de $1 o $5 pesos (excluida cuando aplica Descuento Trabajador)
-    const tienePromoMoneda = !esDescFuncionario && Object.entries(cantidades).some(([prodId, qty]) => {
-        if (Number(qty) <= 0) return false;
-        const p = productos[prodId];
-        if (aplicaConvenioInstitucional(prodId) && [1, 5].includes(Number(convenioActivo.precio_convenio))) return true;
-        return p && (p.tipo_oferta === 'SEGUNDA_1' || Number(p.precio_oferta) === 1 || Number(p.precio_oferta) === 5);
-    });
+    const tienePromoMoneda = tieneLineaPromoMonedaFisicaPos(esDescFuncionario);
 
-    const resRedondeo = calcularRedondeoChile(totalFinalPagar, metodoSeleccionado, tienePromoMoneda);
+    const resRedondeo = modoCobroMesa === 'ABIERTA'
+        ? { final: totalFinalPagar, ajuste: 0 }
+        : calcularRedondeoChile(totalFinalPagar, metodoSeleccionado, tienePromoMoneda);
 
     const boxRedondeo = document.getElementById('boxRedondeoPOS');
 
@@ -920,7 +1104,7 @@ function actualizarResumen() {
 
     if (boxRedondeo && txtRedondeo) {
 
-        if (tienePromoMoneda && metodoSeleccionado === 'EFECTIVO' && total > 0) {
+        if (modoCobroMesa === 'PAGADA' && tienePromoMoneda && metodoSeleccionado === 'EFECTIVO' && total > 0) {
 
             boxRedondeo.classList.remove('d-none');
 
@@ -953,10 +1137,23 @@ function actualizarResumen() {
     const mobLabel = document.getElementById('mobileComandaMesa');
 
     const selectMesa = document.getElementById('pos_mesa_id');
+    const opcionMesaActual = selectMesa && selectMesa.options && selectMesa.selectedIndex > 0
+        ? selectMesa.options[selectMesa.selectedIndex]
+        : null;
 
-    const textoUbicacion = (modalidadActiva === 'MESA' && selectMesa && selectMesa.selectedIndex > 0)
+    const avisoReserva = document.getElementById('avisoMesaReservadaPos');
+    if (avisoReserva && avisoReserva.classList) {
+        const esReservada = Boolean(
+            modalidadActiva === 'MESA'
+            && opcionMesaActual
+            && (String(opcionMesaActual.dataset?.estado || '').toUpperCase() === 'RESERVADA' || /\bReservada\b/i.test(opcionMesaActual.textContent || ''))
+        );
+        avisoReserva.classList.toggle('d-none', !esReservada);
+    }
 
-        ? selectMesa.options[selectMesa.selectedIndex].text.split('(')[0].trim()
+    const textoUbicacion = (modalidadActiva === 'MESA' && opcionMesaActual)
+
+        ? opcionMesaActual.text.split('(')[0].trim()
 
         : 'Mostrador';
 
@@ -1008,7 +1205,9 @@ function abrirModalConsumoInterno() {
 
             const prod = productos[id];
 
-            const sub = prod.precio * qty;
+            const precioBaseOficial = Number(prod.precio_base ?? prod.precio ?? 0);
+
+            const sub = precioBaseOficial * qty;
 
             total += sub;
 
@@ -1427,6 +1626,34 @@ async function procesarCobroPOS() {
 
     }
 
+    let confirmarReserva = false;
+    if (modalidadCobro === 'MESA') {
+        const selectMesaEl = document.getElementById('pos_mesa_id');
+        const optMesaSel = selectMesaEl?.options && selectMesaEl.selectedIndex >= 0
+            ? selectMesaEl.options[selectMesaEl.selectedIndex]
+            : null;
+        const estadoMesaSel = String(optMesaSel?.dataset?.estado || '').toUpperCase();
+        const esMesaReservada = estadoMesaSel === 'RESERVADA'
+            || /\bReservada\b/i.test(optMesaSel?.textContent || '');
+        if (esMesaReservada) {
+            if (typeof swalWarningBootstrap !== 'undefined') {
+                const nombreMesaSel = (optMesaSel?.textContent || 'La mesa seleccionada').split('(')[0].trim();
+                const resReserva = await swalWarningBootstrap.fire({
+                    title: "Mesa Reservada",
+                    text: `${nombreMesaSel} figura como RESERVADA. ¿Confirmas sentar a los comensales de la reserva y enviar el pedido?`,
+                    icon: "question",
+                    showCancelButton: true,
+                    confirmButtonText: "Sí, confirmar reserva",
+                    cancelButtonText: "Cancelar"
+                });
+                if (!resReserva.isConfirmed) {
+                    return;
+                }
+            }
+            confirmarReserva = true;
+        }
+    }
+
 
 
     let subtotalBruto = 0;
@@ -1439,13 +1666,10 @@ async function procesarCobroPOS() {
         if (qty > 0 && productos[id]) {
 
             const prod = productos[id];
+            const linea = calcularLineaEfectivaPos(id, qty);
+            const balanzaItem = linea.balanzaItem;
 
-            const balanzaItem = pesosBalanzaCajero[id];
-            const calc = balanzaItem
-                ? { subtotal: balanzaItem.precioCalculado * qty, promoTexto: `Balanza ${balanzaItem.gramos}g`, ahorro: 0 }
-                : calcularSubtotalItemJS(prod, qty);
-
-            subtotalBruto += calc.subtotal;
+            subtotalBruto += linea.subtotalCatalogo;
 
             const payloadItem = {
 
@@ -1464,7 +1688,7 @@ async function procesarCobroPOS() {
             itemsPayload.push(payloadItem);
             if (aplicaConvenioInstitucional(id)) {
                 payloadItem.convenio_id = convenioActivo.convenio_id;
-                ahorroInstitucional += ahorroConvenioLinea(id, qty, calc.subtotal, balanzaItem);
+                ahorroInstitucional += linea.ahorroConvenio;
             }
 
         }
@@ -1547,42 +1771,20 @@ async function procesarCobroPOS() {
         }
     }
 
-    const montoBonificado = esDescFuncionario ? 0 : calcularBonificacionConvenio(subtotalBruto, ahorroInstitucional);
+    const montoBonificado = esDescFuncionario ? 0 : Math.max(0, calcularBonificacionConvenio(subtotalBruto, ahorroInstitucional));
 
-    const metodoCobro = document.querySelector('input[name="pos_metodo_pago"]:checked')?.value || 'EFECTIVO';
-    const metodoParaPromo = modoCuenta === 'ABIERTA' ? 'DEBITO' : metodoCobro;
-    let descMedioPago = 0;
+    const metodoCobro = modoCuenta === 'ABIERTA'
+        ? 'EFECTIVO'
+        : (document.querySelector('input[name="pos_metodo_pago"]:checked')?.value || 'EFECTIVO');
+    const metodoParaPromo = modoCuenta === 'ABIERTA' ? null : metodoCobro;
     let subtotalParaCobro = subtotalBruto;
     if (esDescFuncionario) {
         subtotalParaCobro = calcularTotalesDescuentoFuncionarioPos().totalTrabajador;
     }
     const baseParaDesc = Math.max(0, subtotalParaCobro - montoBonificado);
-    if (!esDescFuncionario && baseParaDesc > 0 && Array.isArray(ofertasPos)) {
-        for (const op of ofertasPos) {
-            if (op.medio_pago_requerido === 'TODOS' || op.medio_pago_requerido === metodoParaPromo) {
-                let baseCamp = baseParaDesc;
-                if (op.producto_especifico_id || op.categoria_aplicable_id) {
-                    let objMonto = 0;
-                    for (const [id, qty] of Object.entries(cantidades)) {
-                        const q = Number(qty || 0);
-                        if (q <= 0 || !productos[id]) continue;
-                        const prod = productos[id];
-                        if (op.producto_especifico_id && Number(prod.id) !== Number(op.producto_especifico_id)) continue;
-                        if (op.categoria_aplicable_id && Number(prod.categoria_id) !== Number(op.categoria_aplicable_id)) continue;
-                        const bal = pesosBalanzaCajero[id];
-                        const pUnit = bal ? bal.precioCalculado : Number(prod.precio || prod.precio_base || 0);
-                        objMonto += Math.round(pUnit * q);
-                    }
-                    baseCamp = Math.min(baseParaDesc, objMonto);
-                }
-                if (baseCamp <= 0) continue;
-                if (op.monto_minimo_compra > 0 && baseParaDesc < op.monto_minimo_compra) continue;
-                let candDesc = Math.round(baseCamp * (op.descuento_porcentaje / 100));
-                if (op.tope_descuento_clp > 0 && candDesc > op.tope_descuento_clp) candDesc = op.tope_descuento_clp;
-                if (candDesc > descMedioPago) descMedioPago = candDesc;
-            }
-        }
-    }
+    const { descMedioPago } = esDescFuncionario
+        ? { descMedioPago: 0 }
+        : calcularDescuentoOfertaPos(baseParaDesc, metodoParaPromo);
 
     const baseConsumoParaPropina = Math.max(0, subtotalParaCobro - montoBonificado - descMedioPago);
     const montoPropinaFinal = Math.round(baseConsumoParaPropina * (posPorcentajePropina / 100));
@@ -1592,6 +1794,7 @@ async function procesarCobroPOS() {
         metodoCobro,
         modalidadCobro,
         mesaIdCobro,
+        confirmarReserva,
         modoCuenta,
         montoBonificado,
         codigoConvenio: !esDescFuncionario && convenioActivo && convenioActivo.tipo !== 'CONVENIO_INSTITUCIONAL' ? (convenioActivo.codigoCompleto || convenioActivo.codigo || '') : '',
@@ -1616,22 +1819,21 @@ async function procesarCobroPOS() {
 }
 
 let pedidoPendientePos = null;
+let posSimTimers = [];
+let posSimOperacionId = 0;
+let posSimProcesando = false;
 
-function abrirModalPosSimulado(metodoCobro, montoTexto) {
-    const modalEl = document.getElementById('modalPosBancarioSimulado');
-    if (!modalEl) {
-        if (pedidoPendientePos) {
-            ejecutarDespachoTicketBackend(pedidoPendientePos);
-        }
-        return;
-    }
-    const txtTipo = document.getElementById('posTipoTarjetaTexto');
-    if (txtTipo) {
-        txtTipo.innerText = metodoCobro === 'CREDITO' ? 'CRÉDITO TRANSBANK' : 'DÉBITO REDCOMPRA';
-    }
-    const txtMonto = document.getElementById('posMontoDisplay');
-    if (txtMonto) {
-        txtMonto.innerText = (montoTexto || document.getElementById('totalActualDisplay')?.innerText || '$0') + ' CLP';
+function cancelarTimersPosSimulado() {
+    posSimTimers.forEach(timerId => clearTimeout(timerId));
+    posSimTimers = [];
+}
+
+function resetearEstadoModalPosSimulado({ limpiarPendiente = false } = {}) {
+    cancelarTimersPosSimulado();
+    posSimOperacionId++;
+    posSimProcesando = false;
+    if (limpiarPendiente) {
+        pedidoPendientePos = null;
     }
     const statusText = document.getElementById('posStatusText');
     if (statusText) {
@@ -1642,42 +1844,85 @@ function abrirModalPosSimulado(metodoCobro, montoTexto) {
         btnSim.disabled = false;
         btnSim.innerHTML = '<i class="bi bi-upc-scan me-1"></i> Simular Lectura de Tarjeta (Aprobada)';
     }
+    const btnBypass = document.getElementById('btnBypassPosDocente');
+    if (btnBypass) {
+        btnBypass.disabled = false;
+    }
+}
+
+function abrirModalPosSimulado(metodoCobro, montoTexto) {
+    const modalEl = document.getElementById('modalPosBancarioSimulado');
+    if (!modalEl) {
+        if (pedidoPendientePos) {
+            const datos = { ...pedidoPendientePos };
+            pedidoPendientePos = null;
+            ejecutarDespachoTicketBackend(datos);
+        }
+        return;
+    }
+    resetearEstadoModalPosSimulado({ limpiarPendiente: false });
+    const txtTipo = document.getElementById('posTipoTarjetaTexto');
+    if (txtTipo) {
+        txtTipo.innerText = metodoCobro === 'CREDITO' ? 'CRÉDITO TRANSBANK' : 'DÉBITO REDCOMPRA';
+    }
+    const txtMonto = document.getElementById('posMontoDisplay');
+    if (txtMonto) {
+        txtMonto.innerText = (montoTexto || document.getElementById('totalActualDisplay')?.innerText || '$0') + ' CLP';
+    }
     const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
     modal.show();
 }
 
 function simularTransaccionPos() {
+    if (!pedidoPendientePos || posSimProcesando) return;
+    cancelarTimersPosSimulado();
+    posSimProcesando = true;
+    const opIdActual = ++posSimOperacionId;
     const statusText = document.getElementById('posStatusText');
     const btnSim = document.getElementById('btnSimularAcercarTarjeta');
+    const btnBypass = document.getElementById('btnBypassPosDocente');
     if (btnSim) {
         btnSim.disabled = true;
         btnSim.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Leyendo Chip / Contactless...';
     }
+    if (btnBypass) {
+        btnBypass.disabled = true;
+    }
     if (statusText) statusText.innerText = 'Leyendo Chip criptográfico EMV...';
 
-    setTimeout(() => {
+    const t1 = setTimeout(() => {
+        if (opIdActual !== posSimOperacionId || !pedidoPendientePos) return;
         if (statusText) statusText.innerText = 'Conectando con Servidor Transbank / Switch Bancario...';
-        setTimeout(() => {
+        const t2 = setTimeout(() => {
+            if (opIdActual !== posSimOperacionId || !pedidoPendientePos) return;
             const codAuth = 'AUTH-' + Math.floor(100000 + Math.random() * 900000);
             if (statusText) {
                 statusText.innerHTML = `<strong class="text-lcd-green"><i class="bi bi-check-circle-fill me-1"></i> ¡Transacción Aprobada! Aut: #${codAuth}</strong>`;
             }
-            setTimeout(() => {
+            const t3 = setTimeout(() => {
+                if (opIdActual !== posSimOperacionId || !pedidoPendientePos) return;
                 completarCobroPosExitoso();
             }, 600);
+            posSimTimers.push(t3);
         }, 600);
+        posSimTimers.push(t2);
     }, 500);
+    posSimTimers.push(t1);
 }
 
 async function completarCobroPosExitoso() {
+    cancelarTimersPosSimulado();
+    posSimOperacionId++;
+    posSimProcesando = false;
+    const datos = pedidoPendientePos ? { ...pedidoPendientePos } : null;
+    pedidoPendientePos = null;
     const modalEl = document.getElementById('modalPosBancarioSimulado');
     if (modalEl) {
         const instance = bootstrap.Modal.getInstance(modalEl);
         if (instance) instance.hide();
     }
-    if (pedidoPendientePos) {
-        const datos = { ...pedidoPendientePos };
-        pedidoPendientePos = null;
+    resetearEstadoModalPosSimulado({ limpiarPendiente: true });
+    if (datos) {
         await ejecutarDespachoTicketBackend(datos);
     }
 }
@@ -1698,6 +1943,9 @@ async function ejecutarDespachoTicketBackend(datos) {
         formData.append('metodo_pago', metodoCobro);
         formData.append('modalidad', modalidadCobro);
         formData.append('mesa_id', mesaIdCobro);
+        if (datos.confirmarReserva) {
+            formData.append('confirmar_reserva', '1');
+        }
         formData.append('modo_cuenta', modoCuenta);
         formData.append('monto_bonificado', String(montoBonificado));
         if (datos.codigoConvenio) {
@@ -1797,12 +2045,13 @@ async function ejecutarDespachoTicketBackend(datos) {
         document.getElementById('modalTotalCobrado').innerText = formatearMoneda(data.total);
 
         const ticketsEmitidosStr = (data.tickets && data.tickets.length > 0)
-            ? `<div class="mt-1 small text-dark">Tickets emitidos: <strong>${escapeHtml(data.tickets.join(' • '))}</strong></div>`
+            ? `<div class="mt-1 small text-dark">Tickets registrados: <strong>${escapeHtml(data.tickets.join(' • '))}</strong></div>`
             : '';
 
         document.getElementById('modalDestinoTexto').innerHTML = `
             Comanda <strong>#${escapeHtml(data.codigo_comanda)}</strong> (${escapeHtml(data.ubicacion || 'Mostrador')}) enviada en tiempo real a <strong>${escapeHtml(data.destino || 'Producción')}</strong>.
             ${ticketsEmitidosStr}
+            ${data.aviso_impresion ? `<div class="alert alert-warning mt-2" role="alert">${escapeHtml(data.aviso_impresion)}</div>` : ''}
         `;
 
         const comandaBadge = document.getElementById('comandaBadge');
@@ -2035,6 +2284,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const btnBypassPos = document.getElementById('btnBypassPosDocente');
     if (btnBypassPos) btnBypassPos.addEventListener('click', completarCobroPosExitoso);
+
+    const modalPosSimEl = document.getElementById('modalPosBancarioSimulado');
+    if (modalPosSimEl) {
+        modalPosSimEl.addEventListener('hide.bs.modal', () => {
+            resetearEstadoModalPosSimulado({ limpiarPendiente: true });
+        });
+    }
 
     const btnConfirmarConsumo = document.getElementById('btnConfirmarConsumoInterno');
     if (btnConfirmarConsumo) btnConfirmarConsumo.addEventListener('click', confirmarConsumoInterno);
@@ -2310,11 +2566,66 @@ document.addEventListener('DOMContentLoaded', () => {
 // ==============================================================================
 // Cortana & Atlas: Emulador de Balanza Digital Serial/USB (Buffet al Peso)
 // ==============================================================================
+function precioPesajePos(precioKg, gramos) {
+    return precioKg > 0 && gramos > 0 ? Math.max(1, Math.round(precioKg * gramos / 1000)) : 0;
+}
+
 const BalanzaDigital = (() => {
     let pesoBrutoGramos = 0;
     let taraGramos = 0;
     let productoSeleccionadoId = null;
     let modalBalanzaInstance = null;
+
+    function refrescarProductos() {
+        const selectEl = document.getElementById('selectProductoBalanza');
+        if (!selectEl) return;
+        const prodList = Object.values(productos);
+        if (prodList.length === 0) {
+            selectEl.replaceChildren();
+            productoSeleccionadoId = null;
+            pesoBrutoGramos = taraGramos = 0;
+            const slider = document.getElementById('sliderPesoBalanza');
+            if (slider) slider.value = 0;
+            actualizarDisplay();
+            return;
+        }
+        const valorPrevio = selectEl.value ? String(selectEl.value) : (productoSeleccionadoId ? String(productoSeleccionadoId) : '');
+        const existentes = new Map();
+        Array.from(selectEl.options || []).forEach(opt => {
+            if (opt.value) existentes.set(String(opt.value), opt);
+        });
+        const frag = document.createDocumentFragment();
+        prodList.forEach(p => {
+            const val = String(p.id);
+            const texto = `${p.nombre} - $${Number(p.precio_base || 0).toLocaleString('es-CL')} CLP`;
+            const existente = existentes.get(val);
+            if (existente) {
+                if (existente.textContent !== texto) existente.textContent = texto;
+                frag.appendChild(existente);
+            } else {
+                const opt = document.createElement('option');
+                opt.value = p.id;
+                opt.textContent = texto;
+                frag.appendChild(opt);
+            }
+        });
+        selectEl.replaceChildren(frag);
+        const sigueDisponible = valorPrevio && Boolean(productos[valorPrevio]);
+        if (sigueDisponible) {
+            selectEl.value = valorPrevio;
+            productoSeleccionadoId = parseInt(valorPrevio, 10);
+        } else if (valorPrevio) {
+            // El producto pesado ya no está disponible. No transferir su peso a otro.
+            selectEl.value = '';
+            productoSeleccionadoId = null;
+            pesoBrutoGramos = taraGramos = 0;
+            const slider = document.getElementById('sliderPesoBalanza');
+            if (slider) slider.value = 0;
+        } else {
+            productoSeleccionadoId = parseInt(selectEl.value, 10) || null;
+        }
+        actualizarDisplay();
+    }
 
     function init() {
         const modalEl = document.getElementById('modalBalanzaDigital');
@@ -2322,19 +2633,12 @@ const BalanzaDigital = (() => {
 
         // Poblar selector con productos
         const selectEl = document.getElementById('selectProductoBalanza');
-        if (selectEl && Object.keys(productos).length > 0) {
-            selectEl.innerHTML = '';
-            Object.values(productos).forEach(p => {
-                const opt = document.createElement('option');
-                opt.value = p.id;
-                opt.textContent = `${p.nombre} - $${p.precio_base.toLocaleString('es-CL')} CLP`;
-                selectEl.appendChild(opt);
-            });
+        if (selectEl) {
+            refrescarProductos();
             selectEl.addEventListener('change', (e) => {
-                productoSeleccionadoId = parseInt(e.target.value);
+                productoSeleccionadoId = parseInt(e.target.value, 10) || null;
                 actualizarDisplay();
             });
-            productoSeleccionadoId = parseInt(selectEl.value);
         }
 
         // Botones de peso rápido
@@ -2383,7 +2687,7 @@ const BalanzaDigital = (() => {
         const prod = productos[productoSeleccionadoId];
         const precioUnit = prod ? prod.precio_base : 0;
         // Asumiendo que el precio base es por kg si es al peso, o calculando proporción
-        const total = Math.round(pesoNetoKg * precioUnit);
+        const total = precioPesajePos(precioUnit, pesoNetoGramos);
 
         const elPeso = document.getElementById('balanzaDisplayPeso');
         const elBruto = document.getElementById('balanzaDisplayBruto');
@@ -2417,7 +2721,7 @@ const BalanzaDigital = (() => {
 
         const prodBalanza = productos[productoSeleccionadoId];
         const precioKg = Number(prodBalanza.precio_base || prodBalanza.precio || 0);
-        const totalPesado = Math.max(precioKg > 0 ? 1 : 0, Math.round((pesoNetoGramos / 1000.0) * precioKg));
+        const totalPesado = precioPesajePos(precioKg, pesoNetoGramos);
 
         pesosBalanzaCajero[productoSeleccionadoId] = {
             gramos: pesoNetoGramos,
@@ -2460,7 +2764,7 @@ const BalanzaDigital = (() => {
         modalBalanzaInstance.show();
     }
 
-    return { init, abrirModal };
+    return { init, abrirModal, refrescarProductos };
 })();
 
 window.abrirModalBalanzaDigital = () => BalanzaDigital.abrirModal();

@@ -16,7 +16,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
     
     <!-- Estilos Externos Modulares -->
-    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
+    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261214-t3">
     <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
     <link rel="stylesheet" href="{% static 'css/administrador/ofertas_temporada.css' %}?v=2.0">
     <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
@@ -305,7 +305,7 @@
                                     {% endif %}
                                 </div>
                                 <div class="fs-4 fw-bold text-danger font-oswald">
-                                    {{ o.descuento_porcentaje|floatformat:0 }}% OFF
+                                     {% if o.tipo_campana == 'SEGUNDA_UNIDAD' %}2ª a ${{ o.precio_segunda_unidad|floatformat:0 }}{% else %}{{ o.descuento_porcentaje|floatformat:'-2' }}% OFF{% endif %}
                                 </div>
                             </div>
                             <div class="campaign-card-body">
@@ -334,6 +334,9 @@
                                 </div>
 
                                 <div class="small text-muted border-top pt-2">
+                                    {% if o.hora_inicio or o.hora_fin or o.dias_aplicables != 'TODOS' %}
+                                    <div>{{ o.dias_aplicables }} · {{ o.hora_inicio|time:'H:i' }} – {{ o.hora_fin|time:'H:i' }}</div>
+                                    {% endif %}
                                     <i class="bi bi-calendar3 me-1"></i>{{ o.fecha_inicio|date:"d/m/Y" }} al {{ o.fecha_fin|date:"d/m/Y" }}
                                 </div>
                             </div>
@@ -357,7 +360,11 @@
                                             data-nombre="{{ o.nombre }}"
                                             data-descripcion="{{ o.descripcion|default:'' }}"
                                             data-tipo="{{ o.tipo_campana }}"
-                                            data-pct="{{ o.descuento_porcentaje|floatformat:0 }}"
+                                            data-pct="{{ o.descuento_porcentaje|floatformat:'-2u' }}"
+                                            data-segunda="{{ o.precio_segunda_unidad|floatformat:'0u' }}"
+                                            data-hora-inicio="{{ o.hora_inicio|time:'H:i' }}"
+                                            data-hora-fin="{{ o.hora_fin|time:'H:i' }}"
+                                            data-dias="{{ o.dias_aplicables }}"
                                             data-medio="{{ o.medio_pago_requerido }}"
                                             data-banco="{{ o.banco_convenio|default:'' }}"
                                             data-minimo="{{ o.monto_minimo_compra|floatformat:0 }}"
@@ -613,6 +620,7 @@
                                 <select name="tipo_campana" id="campanaTipo" class="form-select" required>
                                     <option value="GENERAL">Descuento General de Temporada</option>
                                     <option value="MEDIO_PAGO" selected>Descuento por Medio de Pago / Tarjeta</option>
+                                    <option value="SEGUNDA_UNIDAD">Segunda unidad a precio especial</option>
                                     <option value="HAPPY_HOUR">Happy Hour / Franja Horaria</option>
                                 </select>
                             </div>
@@ -636,10 +644,11 @@
                             </div>
 
                             <!-- Porcentaje de Descuento -->
+                            {% include 'ventas/administrador/administrador_campos_campana.html' %}
                             <div class="col-md-4">
                                 <label for="campanaDescuentoPct" class="form-label small fw-bold text-secondary">Descuento (%):</label>
                                 <div class="input-group">
-                                    <input type="number" id="campanaDescuentoPct" name="descuento_porcentaje" class="form-control" required min="1" max="100" value="15">
+                                    <input type="number" id="campanaDescuentoPct" name="descuento_porcentaje" class="form-control" required min="0.01" step="0.01" max="100" value="15">
                                     <span class="input-group-text">%</span>
                                 </div>
                             </div>
@@ -744,6 +753,7 @@
                                 <select name="tipo_campana" id="edit_campana_tipo" class="form-select" required>
                                     <option value="GENERAL">Descuento General de Temporada</option>
                                     <option value="MEDIO_PAGO">Descuento por Medio de Pago / Tarjeta</option>
+                                    <option value="SEGUNDA_UNIDAD">Segunda unidad a precio especial</option>
                                     <option value="HAPPY_HOUR">Happy Hour / Franja Horaria</option>
                                 </select>
                             </div>
@@ -761,10 +771,11 @@
                                 <label for="edit_campana_banco" class="form-label small fw-bold text-secondary">Banco / Tarjeta en Convenio:</label>
                                 <input type="text" name="banco_convenio" id="edit_campana_banco" class="form-control" maxlength="100">
                             </div>
+                            {% include 'ventas/administrador/administrador_campos_campana.html' %}
                             <div class="col-md-4">
                                 <label for="edit_campana_pct" class="form-label small fw-bold text-secondary">Descuento (%):</label>
                                 <div class="input-group">
-                                    <input type="number" name="descuento_porcentaje" id="edit_campana_pct" class="form-control" required min="1" max="100">
+                                    <input type="number" name="descuento_porcentaje" id="edit_campana_pct" class="form-control" required min="0.01" step="0.01" max="100">
                                     <span class="input-group-text">%</span>
                                 </div>
                             </div>
@@ -836,6 +847,6 @@
     <script src="{% static 'js/global/anti_doble_envio.js' %}"></script>
     <script src="{% static 'js/global/seguridad_sesion.js' %}"></script>
     <!-- Script Modular de Promociones (AGENTS.md: Cero script inline) -->
-    <script src="{% static 'js/administrador/ofertas_temporada.js' %}?v=2.0"></script>
+    <script src="{% static 'js/administrador/ofertas_temporada.js' %}?v=20261214-t3"></script>
 </body>
 </html>

@@ -9,9 +9,9 @@
 
 ## 2. ESTADO VIGENTE ÚNICO
 - RF01–RF18: **COMPLETADOS AL 100%**.
-- Suite oficial: **86 pruebas consolidadas** organizadas en `ventas/test_suites/` y reexportadas por `ventas/tests.py` (**86/86 aprobadas** en la verificación vigente con `py -3.14 manage.py test ventas`).
+- Suite oficial: **131 pruebas consolidadas** organizadas en `ventas/test_suites/` (incluyendo `admin_operacion`, `concurrencia_turno`, `impresion_turno`, `operacion_turno`, `pos_vivo`, `salon_movil`, `servicio_turno`, `regresiones_produccion`) y reexportadas por `ventas/tests.py` (**131/131 aprobadas** en la verificación vigente con `py -3.14 manage.py test ventas`).
 - `py -3.14 manage.py check`: **0 incidencias**.
-- Migraciones `ventas`: **33 aplicadas** (base histórica `0001_initial` a `0032_producto_descuento_trabajador_pct_and_more`, más `0033_alertatraslado_ventas_aler_leida_50d6b7_idx_and_more` de índices compuestos; `makemigrations --check --dry-run` sin cambios pendientes).
+- Migraciones `ventas`: **36 aplicadas** (base histórica `0001_initial` a `0034_mesa_comensales_actuales_mesa_mesero_asignado`, `0035_desasignacion_local` y `0036_alter_jornada_fecha_and_more`; `makemigrations --check --dry-run` sin cambios pendientes).
 - Motor activo actual: **SQLite**.
 - Modelos Django explícitos en `ventas/models.py`: **28** (incluyendo `RegistroConsentimiento`, `LecturaPedidoListo` y `ConfiguracionBeneficioTrabajador`).
 - Tablas físicas propias de `ventas`: **30** (28 directas de modelos + 2 tablas intermedias ManyToMany automáticas: `Producto.puntos_venta` y `Menu.productos`).
@@ -81,14 +81,14 @@ El modelo de persistencia cuenta exactamente con **28 modelos Django explícitos
 | # | Modelo Django | Tabla Física en BD | PK | Claves Foráneas (FK) | Restricciones / Relaciones |
 | :---: | :--- | :--- | :---: | :--- | :--- |
 | 1 | `PerfilEmpleado` | `ventas_perfilempleado` | `id` | `punto_venta_actual -> PuntoVenta` | `OneToOne -> User`, 5 roles (`ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`, `BARRA`) |
-| 2 | `Jornada` | `ventas_jornada` | `id` | `usuario_apertura, usuario_cierre -> User` | Estado jornada |
+| 2 | `Jornada` | `ventas_jornada` | `id` | `usuario_apertura, usuario_cierre -> User` | `UniqueConstraint(fecha, condition=ABIERTA)` |
 | 3 | `PuntoVenta` | `ventas_puntoventa` | `id` | Ninguna | `nombre` único |
 | 4 | `Caja` | `ventas_caja` | `id` | `punto_venta, jornada, cajero` | `UniqueConstraint(jornada, cajero)` |
 | 5 | `Categoria` | `ventas_categoria` | `id` | Ninguna | Destino por defecto Cocina/Barra |
 | 6 | `Producto` | `ventas_producto` | `id` | `categoria -> Categoria` | M2M `puntos_venta` (tabla intermedia: `ventas_producto_puntos_venta`) |
 | 7 | `Menu` | `ventas_menu` | `id` | `punto_venta -> PuntoVenta` | M2M `productos` (tabla intermedia: `ventas_menu_productos`) |
 | 8 | `PrecioEspecial` | `ventas_precioespecial` | `id` | `producto -> Producto` | Convenios y condiciones de descuento |
-| 9 | `Mesa` | `ventas_mesa` | `id` | `punto_venta -> PuntoVenta` | `unique_together(identificador, punto_venta)` |
+| 9 | `Mesa` | `ventas_mesa` | `id` | `punto_venta -> PuntoVenta`, `mesero_asignado -> User` | `unique_together(identificador, punto_venta)`, `comensales_actuales` |
 | 10 | `Venta` | `ventas_venta` | `id` | `caja, cajero, punto_venta, mesa` | Modalidad (`MESA`, `VENTA_RAPIDA`), estado, redondeo Ley 20.956 |
 | 11 | `ReasignacionMesa` | `ventas_reasignacionmesa` | `id` | `venta, mesa_origen, mesa_destino, mesero` | RF05 Trazabilidad traslado de mesa |
 | 12 | `DetalleVenta` | `ventas_detalleventa` | `id` | `venta, producto, autorizado_por` | Subtotal, precio aplicado, convenio |
@@ -101,7 +101,7 @@ El modelo de persistencia cuenta exactamente con **28 modelos Django explícitos
 | 19 | `Entrega` | `ventas_entrega` | `id` | `pedido, ticket, usuario_entrega` | RF13/RF16 Trazabilidad de despacho |
 | 20 | `ConsumoInterno` | `ventas_consumointerno` | `id` | `empleado, punto_venta, registrado_por, caja, descontado_por` | RF10 Fiado / consumo personal |
 | 21 | `DetalleConsumoInterno`| `ventas_detalleconsumointerno`| `id` | `consumo, producto` | RF10 Ítems fiados |
-| 22 | `AlertaTraslado` | `ventas_alertatraslado` | `id` | `empleado, punto_venta_origen, punto_venta_destino, autorizado_por` | RF14 Trazabilidad de colaboradores |
+| 22 | `AlertaTraslado` | `ventas_alertatraslado` | `id` | `empleado, punto_venta_origen, punto_venta_destino (nullable), autorizado_por` | RF14 Trazabilidad de colaboradores y relevos de mesa |
 | 23 | `ConvenioHuesped` | `ventas_conveniohuesped` | `id` | Ninguna | Módulo activo: cabañas, pases QR y beneficios |
 | 24 | `ConsumoHuesped` | `ventas_consumohuesped` | `id` | `convenio, ticket, venta, registrado_por` | Módulo activo: canje y trazabilidad de huéspedes |
 | 25 | `OfertaTemporada` | `ventas_ofertatemporada` | `id` | `categoria_aplicable -> Categoria` | Módulo activo: campañas promocionales y temporadas |
@@ -124,7 +124,7 @@ El modelo de persistencia cuenta exactamente con **28 modelos Django explícitos
 4. `ventas/views.py`: Vistas operativas, autenticación, control de jornada/caja, KDS, convenios, ofertas y seguridad por roles con RBAC.
 5. `ventas/privacy_views.py` y `ventas/security.py`: Portal ARCO, política de privacidad, términos, consentimientos y cifrado/hashing PII.
 6. `ventas/utils.py`: Servicios de negocio centralizados (cálculos monetarios, tickets térmicos, puntos de impresión, tiempos y reportes ORM reales).
-7. `ventas/tests.py` y `ventas/test_suites/`: Suite modular oficial (86 pruebas automatizadas consolidadas con `subTest()` y contraste positivo/negativo).
+7. `ventas/tests.py` y `ventas/test_suites/`: Suite modular oficial (**131 pruebas automatizadas** consolidadas con `subTest()` y contraste positivo/negativo) + verificadores JS en `scripts/verificar_polling_produccion.cjs`, `scripts/verificar_pos_vivo.cjs` y `scripts/verificar_servicio_turno.cjs`.
 8. `Venta_safari/settings.py`: Configuración Django (`America/Santiago`, cookies seguras, carga dinámica de BD y `SECRET_KEY` protegida).
 9. `Venta_safari/urls.py` y `ventas/urls.py`: Enrutamiento y control de acceso del sistema por rol.
 10. `ventas/management/commands/poblar_safari.py`: Comando administrativo idempotente de población inicial de datos.
@@ -137,9 +137,9 @@ El modelo de persistencia cuenta exactamente con **28 modelos Django explícitos
 ---
 
 ## 7. VERIFICACIONES VIGENTES
-- **Suite consolidada (`86` pruebas):** 86/86 pruebas aprobadas en verde (`py -3.14 manage.py test ventas` sin fallos ni errores), organizadas en `ventas/test_suites/` y reexportadas por `ventas/tests.py`.
+- **Suite consolidada (`131` pruebas):** 131/131 pruebas aprobadas en verde (`py -3.14 manage.py test ventas` sin fallos ni errores), organizadas en `ventas/test_suites/` y reexportadas por `ventas/tests.py`, más scripts JS `verificar_polling_produccion.cjs`, `verificar_pos_vivo.cjs` y `verificar_servicio_turno.cjs`.
 - **Check Django:** `py -3.14 manage.py check` con 0 incidencias.
-- **Migraciones:** 33 migraciones de la app `ventas` (`0001` a `0033`) aplicadas al 100% en base de datos (`makemigrations --check --dry-run` sin cambios).
+- **Migraciones:** 36 migraciones de la app `ventas` (`0001` a `0036`) aplicadas al 100% en base de datos (`makemigrations --check --dry-run` sin cambios).
 - **5 Roles Operativos:** Verificados y protegidos con RBAC (`ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`, `BARRA`).
 - **Seguridad y repositorio:** `.env` protegido y fuera de Git; contraseñas con hashing PBKDF2/SHA-256; `db.sqlite3` fuera del índice de Git (untracked) y preservado localmente.
 - **Mocks evaluables 0%:** KPIs, rankings y reportes gobernados exclusivamente por ORM real agrupado.
@@ -183,9 +183,9 @@ Conservados exclusivamente como referencia para la futura fase documental del us
 
 ## 11. CHECKLIST FINAL
 - [x] RF01–RF18 cerrados.
-- [x] 86 pruebas consolidadas en `ventas/test_suites/` (`86/86` aprobadas en verificación vigente).
+- [x] 131 pruebas consolidadas en `ventas/test_suites/` (`131/131` aprobadas en verificación vigente).
 - [x] `check` limpio (0 incidencias).
-- [x] 33 migraciones (`0001`–`0033`) al día.
+- [x] 36 migraciones (`0001`–`0036`) al día.
 - [x] Motor activo SQLite identificado.
 - [x] 5 roles oficiales coherentes (`ADMINISTRADOR`, `CAJERO`, `MESERO`, `COCINERO`, `BARRA`).
 - [x] 28 modelos Django explícitos contados.

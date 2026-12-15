@@ -396,10 +396,18 @@
     #panelMesasSalonCajero .d-flex { flex-wrap: wrap; gap: .3rem; }
 }
 @media (max-width: 576px) {
-    #modalCerrarCaja .modal-footer > .btn { flex: 1 1 100%; }
+    .modal-footer { flex-wrap: wrap; }
+    .modal-footer > .btn { flex: 1 1 100%; }
+    .modal :is(.btn, .form-control, .form-select), [data-mesa-action] { min-height: 48px; }
     #modalCerrarCaja .row { --bs-gutter-x: .65rem; }
     .safari-header .d-flex.gap-3 { flex-wrap: wrap; gap: .5rem !important; }
     .safari-header :is(.btn, .safari-session-pill) { flex-shrink: 0; }
     #seccionVentasRecientesCajero .card > .d-flex { flex-wrap: wrap; gap: .5rem; }
     #seccionVentasRecientesCajero .rounded-circle { flex-shrink: 0; }
+}
+
+.modal-dialog-scrollable .modal-content > form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
 }

@@ -5,8 +5,10 @@ Formatos soportados: Excel (.xlsx con openpyxl), Word (.docx con python-docx) y 
 Cubre: Día específico de los 15 meses, Semana, Mes individual o Comparativa completa de 15 meses.
 """
 import io
+import math
+import re
 import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -27,6 +29,20 @@ from ventas.utils import (
 )
 
 
+def _decimal_finito(val):
+    if val is None or isinstance(val, bool):
+        return Decimal('0')
+    try:
+        d = val if isinstance(val, Decimal) else Decimal(str(val))
+        return d if d.is_finite() else Decimal('0')
+    except (InvalidOperation, ValueError, TypeError):
+        return Decimal('0')
+
+
+def _entero_clp(val):
+    return int(_decimal_finito(val).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+
+
 def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, local_id='todos'):
     """
     RF18: Consolida métricas y registros reales de la base de datos para la exportación de reportes.
@@ -35,20 +51,47 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
     from django.db.models import Sum, Count, Q
     from django.db.models.functions import TruncDate, TruncMonth
 
-    locales_qs = PuntoVenta.objects.filter(activo=True).order_by('id')
+    es_consolidado = local_id is None or (
+        isinstance(local_id, str) and local_id.strip().lower() in ('', 'todos')
+    )
     local_obj = None
-    if local_id and local_id != 'todos':
-        try:
-            local_obj = PuntoVenta.objects.filter(id=int(local_id)).first()
-        except (ValueError, TypeError):
-            local_obj = None
+    local_invalido = False
+    local_pk = None
 
-    nombre_local = local_obj.nombre if local_obj else "Todos los Locales (Consolidado Parque Safari)"
+    if not es_consolidado:
+        if isinstance(local_id, bool):
+            local_invalido = True
+        else:
+            try:
+                local_str = str(local_id).strip()
+                if not (local_str.isascii() and local_str.isdigit()):
+                    local_invalido = True
+                else:
+                    local_pk = int(local_str)
+                    if 0 < local_pk <= 9_223_372_036_854_775_807:
+                        local_obj = PuntoVenta.objects.filter(id=local_pk).first()
+                        if local_obj is None:
+                            local_invalido = True
+                    else:
+                        local_pk = None
+                        local_invalido = True
+            except (ValueError, TypeError):
+                local_invalido = True
 
-    # Base de datos real: solo ventas pagadas completadas
-    ventas_qs = Venta.objects.filter(estado='PAGADA')
-    if local_obj:
-        ventas_qs = ventas_qs.filter(punto_venta=local_obj)
+    if local_obj is not None:
+        nombre_local = local_obj.nombre
+        ventas_qs = Venta.objects.filter(estado='PAGADA', punto_venta=local_obj)
+    elif local_invalido:
+        nombre_local = (
+            f"Local #{local_pk} no encontrado"
+            if (local_pk is not None and local_pk > 0)
+            else "Local no encontrado (ID inválido)"
+        )
+        ventas_qs = Venta.objects.none()
+    else:
+        nombre_local = "Todos los Locales (Consolidado Parque Safari)"
+        # Base de datos real: solo ventas pagadas completadas
+        ventas_qs = Venta.objects.filter(estado='PAGADA')
 
     titulo_periodo = ""
     filas_detalle = []
@@ -72,7 +115,8 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
         ventas_periodo_qs = ventas_dia
 
         for v in ventas_dia.select_related('punto_venta', 'cajero').order_by('fecha_hora'):
-            total_ventas += v.total
+            total_v = _decimal_finito(v.total)
+            total_ventas += total_v
             if v.venta_origen_id is None:
                 total_tickets += 1
             filas_detalle.append({
@@ -81,7 +125,7 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
                 "local": v.punto_venta.nombre if v.punto_venta else "Sin Local",
                 "cajero": v.cajero.get_full_name() or v.cajero.username,
                 "metodo": v.get_metodo_pago_display(),
-                "total": float(v.total)
+                "total": _entero_clp(total_v),
             })
 
     elif tipo_rango in ('semana', 'mes'):
@@ -117,16 +161,21 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
         for indice in range((fin - inicio).days + 1):
             fecha = inicio + datetime.timedelta(days=indice)
             fila = por_dia.get(fecha, {})
-            total = int(fila.get('recaudado') or 0)
-            propinas = int(fila.get('propinas') or 0)
-            redondeo = int(fila.get('redondeo') or 0)
+            total_dec = _decimal_finito(fila.get('recaudado'))
+            propinas_dec = _decimal_finito(fila.get('propinas'))
+            redondeo_dec = _decimal_finito(fila.get('redondeo'))
             tickets = fila.get('tickets', 0)
-            total_ventas += total
+            total_ventas += total_dec
             total_tickets += tickets
             filas_detalle.append({
-                'fecha': fecha.strftime('%d/%m/%Y'), 'dia': nombres[fecha.weekday()],
-                'tickets': tickets, 'total': total, 'consumo': total - propinas - redondeo,
-                'propinas': propinas, 'redondeo': redondeo, 'local': nombre_local,
+                'fecha': fecha.strftime('%d/%m/%Y'),
+                'dia': nombres[fecha.weekday()],
+                'tickets': tickets,
+                'total': _entero_clp(total_dec),
+                'consumo': _entero_clp(max(Decimal('0'), total_dec - propinas_dec - redondeo_dec)),
+                'propinas': _entero_clp(propinas_dec),
+                'redondeo': _entero_clp(redondeo_dec),
+                'local': nombre_local,
             })
 
     else:  # '15_meses' / comparativa histórica real (últimos 15 meses)
@@ -155,43 +204,46 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
             7: "Jul", 8: "Ago", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dic"
         }
         venta_anterior = None
-        por_mes = {fila['mes_trunc'].date(): fila for fila in meses_agrupados}
+        por_mes = {fila['mes_trunc'].date(): fila for fila in meses_agrupados if fila['mes_trunc']}
         for indice in range(15):
             anio, mes = divmod(hace_15_meses.month - 1 + indice, 12)
             dt = datetime.date(hace_15_meses.year + anio, mes + 1, 1)
             row = por_mes.get(dt, {})
             mes_label = f"{meses_nombres.get(dt.month, str(dt.month))} {dt.year}"
-            row_ventas = row.get('ventas') or Decimal('0')
+            row_ventas = _decimal_finito(row.get('ventas'))
             row_tickets = row.get('tickets') or 0
             total_ventas += row_ventas
             total_tickets += row_tickets
-            v_monto = float(row_ventas)
             # Margen estimado 46% aplicado sobre consumo neto sin IVA (excluyendo propinas e impuesto)
             ganancia = estimar_ganancia_neta_serie(row_ventas, row.get('propinas'), row.get('redondeos'))
-            if venta_anterior and venta_anterior > 0:
-                crecimiento = round(((v_monto - venta_anterior) / venta_anterior) * 100, 1)
+            if venta_anterior is not None and venta_anterior > 0:
+                crecimiento_dec = (((row_ventas - venta_anterior) / venta_anterior) * Decimal('100')).quantize(
+                    Decimal('0.1'), rounding=ROUND_HALF_UP
+                )
+                crecimiento_str = f"{crecimiento_dec:+.1f}%"
             else:
-                crecimiento = None
-            venta_anterior = v_monto
+                crecimiento_str = "—"
+            venta_anterior = row_ventas
 
             filas_detalle.append({
                 "mes": mes_label,
                 "periodo": dt.strftime('%Y-%m'),
-                "ventas": int(v_monto),
-                "ganancia": int(ganancia),
+                "ventas": _entero_clp(row_ventas),
+                "ganancia": _entero_clp(ganancia),
                 "margen": "46% neto" if row_ventas else "—",
-                "crecimiento": f"{crecimiento:+.1f}%" if crecimiento is not None else "—",
+                "crecimiento": crecimiento_str,
                 "tickets": row_tickets
             })
 
     # Desglose contable real: separa venta neta sin IVA, IVA débito (19%) y propinas (Ley 20.918)
     desglose_tributario = calcular_desglose_tributario_ventas(ventas_periodo_qs)
-    total_neto_sin_iva = int(desglose_tributario['total_neto_sin_iva'])
-    total_iva_19 = int(desglose_tributario['total_iva_19'])
-    total_propinas = int(desglose_tributario['total_propinas'])
-    total_redondeo = int(desglose_tributario['total_redondeo'])
-    ganancia_estimada = int(round(total_neto_sin_iva * 0.46))
-    ticket_promedio = int(total_ventas / total_tickets) if total_tickets else 0
+    neto_dec = _decimal_finito(desglose_tributario['total_neto_sin_iva'])
+    total_neto_sin_iva = _entero_clp(neto_dec)
+    total_iva_19 = _entero_clp(desglose_tributario['total_iva_19'])
+    total_propinas = _entero_clp(desglose_tributario['total_propinas'])
+    total_redondeo = _entero_clp(desglose_tributario['total_redondeo'])
+    ganancia_estimada = _entero_clp(neto_dec * Decimal('0.46'))
+    ticket_promedio = _entero_clp(total_ventas / Decimal(total_tickets)) if total_tickets else 0
 
     # Medios de pago reales desde BD en el período consultado
     dict_metodos = dict(Venta.METODOS_PAGO)
@@ -199,33 +251,43 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
     if total_ventas > 0:
         mp_qs = ventas_periodo_qs.values('metodo_pago').annotate(total=Sum('total')).order_by('-total')
         for mp in mp_qs:
-            tot_p = float(mp['total'])
-            pct = round(tot_p / float(total_ventas) * 100, 1)
+            tot_p = _decimal_finito(mp['total'])
+            pct = ((tot_p * Decimal('100')) / total_ventas).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)
             medios_pago.append({
                 "medio": dict_metodos.get(mp['metodo_pago'], mp['metodo_pago']),
-                "monto": int(tot_p),
+                "monto": _entero_clp(tot_p),
                 "porcentaje": f"{pct}%"
             })
     else:
         for cod, nom in Venta.METODOS_PAGO:
             medios_pago.append({"medio": nom, "monto": 0, "porcentaje": "0%"})
 
-    # Desglose por local real desde BD en el período consultado (agrupación en 1 consulta)
-    totales_por_local = {}
-    if total_ventas > 0:
+    # Desglose por local real desde BD en el período consultado (incluye locales inactivos con ventas en el rango)
+    desglose_locales = []
+    if not local_invalido:
         totales_por_local = {
-            row['punto_venta_id']: row['tot'] or Decimal('0')
+            row['punto_venta_id']: _decimal_finito(row['tot'])
             for row in ventas_periodo_qs.values('punto_venta_id').annotate(tot=Sum('total'))
         }
-    desglose_locales = []
-    for loc in locales_qs:
-        m_loc = totales_por_local.get(loc.id, Decimal('0'))
-        pct_loc = round(float(m_loc) / float(total_ventas) * 100, 1) if total_ventas > 0 else 0.0
-        desglose_locales.append({
-            "local": loc.nombre,
-            "monto": int(m_loc),
-            "porcentaje": f"{pct_loc}%"
-        })
+        ids_locales_con_ventas = [pid for pid in totales_por_local if pid is not None]
+        filtro_locales = Q(activo=True) | Q(id__in=ids_locales_con_ventas)
+        if local_obj is not None:
+            filtro_locales = filtro_locales | Q(id=local_obj.id)
+        locales_qs = PuntoVenta.objects.filter(filtro_locales).order_by('id')
+
+        for loc in locales_qs:
+            m_loc = totales_por_local.get(loc.id, Decimal('0'))
+            if total_ventas > 0:
+                pct_loc = ((m_loc * Decimal('100')) / total_ventas).quantize(
+                    Decimal('0.1'), rounding=ROUND_HALF_UP
+                )
+            else:
+                pct_loc = Decimal('0.0')
+            desglose_locales.append({
+                "local": loc.nombre,
+                "monto": _entero_clp(m_loc),
+                "porcentaje": f"{pct_loc}%"
+            })
 
     return {
         "tipo_rango": tipo_rango,
@@ -237,7 +299,7 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
             "15_meses": "Ventas y ganancia estimada por mes",
         }[tipo_rango],
         "nombre_local": nombre_local,
-        "total_ventas": int(total_ventas),
+        "total_ventas": _entero_clp(total_ventas),
         "total_neto_sin_iva": total_neto_sin_iva,
         "total_iva_19": total_iva_19,
         "total_propinas": total_propinas,
@@ -259,10 +321,14 @@ def obtener_datos_reporte(tipo_rango='15_meses', fecha_str=None, mes_str=None, l
 def sanitizar_celda_excel(val):
     """
     Mitigación de Inyección de Fórmulas CSV/Excel (CWE-1236 / OWASP).
-    Si un texto comienza con =, +, -, @, \t, \r, antepone un apóstrofe para forzar interpretación como texto literal.
+    Si un texto comienza con =, +, -, @, \t, \r o \n (incluso tras espacios iniciales),
+    antepone un apóstrofe para forzar interpretación como texto literal.
     """
-    if isinstance(val, str) and val and val[0] in ('=', '+', '-', '@', '\t', '\r'):
-        return f"'{val}"
+    if isinstance(val, str) and val:
+        prefijos = ('=', '+', '-', '@', '\t', '\r', '\n')
+        stripped = val.lstrip()
+        if val[0] in prefijos or (stripped and stripped[0] in prefijos):
+            return f"'{val}"
     return val
 
 
@@ -312,25 +378,25 @@ def generar_excel_ventas(datos):
     # 1. TÍTULO PRINCIPAL
     ws.merge_cells("A1:G2")
     cell_title = ws["A1"]
-    cell_title.value = "PARQUE SAFARI CHILE • REPORTE EJECUTIVO DE VENTAS"
+    cell_title.value = sanitizar_celda_excel("PARQUE SAFARI CHILE • REPORTE EJECUTIVO DE VENTAS")
     cell_title.font = font_title
     cell_title.fill = fill_red
     cell_title.alignment = Alignment(horizontal="center", vertical="center")
 
     # 2. METADATOS
-    ws["A4"] = "Período Analizado:"
-    ws["B4"] = datos["titulo_periodo"]
-    ws["A5"] = "Punto de Venta:"
-    ws["B5"] = datos["nombre_local"]
-    ws["A6"] = "Desglose Tributario:"
-    ws["B6"] = (
+    ws["A4"] = sanitizar_celda_excel("Período Analizado:")
+    ws["B4"] = sanitizar_celda_excel(datos["titulo_periodo"])
+    ws["A5"] = sanitizar_celda_excel("Punto de Venta:")
+    ws["B5"] = sanitizar_celda_excel(datos["nombre_local"])
+    ws["A6"] = sanitizar_celda_excel("Desglose Tributario:")
+    ws["B6"] = sanitizar_celda_excel((
         f"Neto ${datos.get('total_neto_sin_iva', 0):,} | IVA 19% ${datos.get('total_iva_19', 0):,} | "
         f"Consumo ${datos['total_consumo']:,} | Propinas ${datos['total_propinas']:,}"
-    ).replace(",", ".")
-    ws["E4"] = "Fecha Emisión:"
-    ws["F4"] = datos["fecha_emision"]
-    ws["E5"] = "Sistema:"
-    ws["F5"] = "Safari Pilar v2.0"
+    ).replace(",", "."))
+    ws["E4"] = sanitizar_celda_excel("Fecha Emisión:")
+    ws["F4"] = sanitizar_celda_excel(datos["fecha_emision"])
+    ws["E5"] = sanitizar_celda_excel("Sistema:")
+    ws["F5"] = sanitizar_celda_excel("Safari Pilar v2.0")
 
     for row in range(4, 7):
         ws[f"A{row}"].font = font_bold
@@ -356,18 +422,18 @@ def generar_excel_ventas(datos):
         if col1 != col2:
             ws.merge_cells(f"{col1}7:{col2}7")
             ws.merge_cells(f"{col1}8:{col2}8")
-        cell_lbl.value = lbl
+        cell_lbl.value = sanitizar_celda_excel(lbl)
         cell_lbl.font = font_bold
         cell_lbl.fill = fill_cream
         cell_lbl.alignment = Alignment(horizontal="center")
-        cell_val.value = val
+        cell_val.value = sanitizar_celda_excel(val)
         cell_val.font = font_kpi_num
         cell_val.fill = fill_cream
         cell_val.alignment = Alignment(horizontal="center")
 
     # 4. TABLA DETALLE SEGÚN RANGO
     start_row = 11
-    ws[f"A{start_row}"] = datos["titulo_detalle"].upper()
+    ws[f"A{start_row}"] = sanitizar_celda_excel(str(datos["titulo_detalle"]).upper())
     ws.merge_cells(f"A{start_row}:G{start_row}")
     ws[f"A{start_row}"].font = font_sub
     ws[f"A{start_row}"].fill = fill_gold
@@ -377,7 +443,7 @@ def generar_excel_ventas(datos):
     if datos["tipo_rango"] == "15_meses":
         headers = ["Mes", "Período", "Ventas CLP", "Ganancia est. CLP", "Margen %", "Crecimiento", "Tickets"]
         for col_idx, h in enumerate(headers, start=1):
-            c = ws.cell(row=start_row, column=col_idx, value=h)
+            c = ws.cell(row=start_row, column=col_idx, value=sanitizar_celda_excel(h))
             c.font = font_header
             c.fill = fill_red
             c.alignment = Alignment(horizontal="center")
@@ -394,7 +460,20 @@ def generar_excel_ventas(datos):
             c_g.number_format = '$#,##0'
             c_g.border = thin_border
             ws.cell(row=start_row, column=5, value=sanitizar_celda_excel(item["margen"])).border = thin_border
-            ws.cell(row=start_row, column=6, value=sanitizar_celda_excel(item["crecimiento"])).border = thin_border
+            crec_raw = item["crecimiento"]
+            if isinstance(crec_raw, str) and re.fullmatch(r'[+-]?\d+(?:\.\d+)?%', crec_raw.strip()):
+                crec_num = float(crec_raw.strip()[:-1]) / 100.0
+                if math.isfinite(crec_num):
+                    c_crec = ws.cell(row=start_row, column=6, value=crec_num)
+                    c_crec.number_format = '+0.0%;-0.0%;0.0%'
+                else:
+                    c_crec = ws.cell(row=start_row, column=6, value="—")
+            elif isinstance(crec_raw, (int, float)) and not isinstance(crec_raw, bool) and math.isfinite(crec_raw):
+                c_crec = ws.cell(row=start_row, column=6, value=crec_raw)
+                c_crec.number_format = '+0.0%;-0.0%;0.0%'
+            else:
+                c_crec = ws.cell(row=start_row, column=6, value=sanitizar_celda_excel(crec_raw))
+            c_crec.border = thin_border
             c_t = ws.cell(row=start_row, column=7, value=item["tickets"])
             c_t.number_format = '#,##0'
             c_t.border = thin_border
@@ -402,7 +481,7 @@ def generar_excel_ventas(datos):
     elif datos["tipo_rango"] == "dia":
         headers = ["Código Venta", "Hora", "Local", "Cajero / Turno", "Medio de Pago", "Monto CLP", "Estado"]
         for col_idx, h in enumerate(headers, start=1):
-            c = ws.cell(row=start_row, column=col_idx, value=h)
+            c = ws.cell(row=start_row, column=col_idx, value=sanitizar_celda_excel(h))
             c.font = font_header
             c.fill = fill_red
             c.alignment = Alignment(horizontal="center")
@@ -418,12 +497,12 @@ def generar_excel_ventas(datos):
             c_m = ws.cell(row=start_row, column=6, value=item["total"])
             c_m.number_format = '$#,##0'
             c_m.border = thin_border
-            ws.cell(row=start_row, column=7, value="COMPLETADA").border = thin_border
+            ws.cell(row=start_row, column=7, value=sanitizar_celda_excel("COMPLETADA")).border = thin_border
 
     else:  # semana o mes
         headers = ["Fecha", "Día", "Tickets", "Total pagado", "Consumo", "Propinas", "Redondeo"]
         for col_idx, h in enumerate(headers, start=1):
-            c = ws.cell(row=start_row, column=col_idx, value=h)
+            c = ws.cell(row=start_row, column=col_idx, value=sanitizar_celda_excel(h))
             c.font = font_header
             c.fill = fill_red
             c.alignment = Alignment(horizontal="center")
@@ -432,7 +511,8 @@ def generar_excel_ventas(datos):
         for item in datos["filas_detalle"]:
             start_row += 1
             for col, clave in enumerate(("fecha", "dia", "tickets", "total", "consumo", "propinas", "redondeo"), 1):
-                celda = ws.cell(row=start_row, column=col, value=item[clave])
+                valor = sanitizar_celda_excel(item[clave]) if col in (1, 2) else item[clave]
+                celda = ws.cell(row=start_row, column=col, value=valor)
                 celda.border = thin_border
                 if col >= 4:
                     celda.number_format = '$#,##0'
@@ -440,7 +520,7 @@ def generar_excel_ventas(datos):
     if not datos["filas_detalle"]:
         start_row += 1
         ws.merge_cells(f"A{start_row}:G{start_row}")
-        ws[f"A{start_row}"] = "Sin ventas pagadas en esta fecha."
+        ws[f"A{start_row}"] = sanitizar_celda_excel("Sin ventas pagadas en esta fecha.")
 
     # Fila de Total
     start_row += 1
@@ -489,7 +569,7 @@ def generar_excel_ventas(datos):
     for letra, ancho in (("A", 32), ("B", 18), ("C", 24)):
         prop.column_dimensions[letra].width = ancho
     prop.merge_cells("A1:C1")
-    prop["A1"] = "Propinas · Ley 20.918"
+    prop["A1"] = sanitizar_celda_excel("Propinas · Ley 20.918")
     prop["A1"].font = font_title
     prop["A1"].fill = fill_red
     prop.row_dimensions[1].height = 32
@@ -499,10 +579,10 @@ def generar_excel_ventas(datos):
     prop.row_dimensions[2].height = 32
     for etiqueta, clave in (("Total Consumo", "total_consumo"), ("Total Propinas", "total_propinas"),
                             ("Redondeo", "total_redondeo"), ("Total Pagado", "total_ventas")):
-        prop.append([etiqueta, None, datos[clave]])
-    prop.append(["Tramo", "Tickets", "Propinas (CLP)"])
+        prop.append([sanitizar_celda_excel(etiqueta), None, datos[clave]])
+    prop.append([sanitizar_celda_excel("Tramo"), sanitizar_celda_excel("Tickets"), sanitizar_celda_excel("Propinas (CLP)")])
     for tramo in datos["desglose_propinas"]:
-        prop.append([tramo["etiqueta"], tramo["cantidad"], tramo["monto"]])
+        prop.append([sanitizar_celda_excel(tramo["etiqueta"]), tramo["cantidad"], tramo["monto"]])
     for fila in prop.iter_rows(min_row=3):
         n = fila[0].row
         prop.row_dimensions[n].height = 23

@@ -16,8 +16,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
     
     <!-- Estilos Externos Modulares -->
-    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
-    <link rel="stylesheet" href="{% static 'css/cajero/vendedor.css' %}?v=20261201-r3">
+    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261214-t3">
+    <link rel="stylesheet" href="{% static 'css/cajero/vendedor.css' %}?v=20261214-t3">
 </head>
 <body class="d-flex flex-column min-vh-100" data-safari-local-id="{{ punto_venta.id|default:'' }}">
 
@@ -303,7 +303,7 @@
                 {% for m in mesas_salon_info %}
                 <div class="col-6 col-sm-4 col-md-3 col-xl-2">
                     <div class="p-2 rounded-3 border h-100 d-flex flex-column justify-content-between"
-                         style="{% if m.estado == 'OCUPADA' %}background-color: #fff7ed; border-color: #fdba74 !important;{% elif m.estado == 'HABILITADA' %}background-color: #f0fdf4; border-color: #86efac !important;{% else %}background-color: #f8fafc; border-color: #cbd5e1 !important;{% endif %}">
+                         style="{% if m.estado == 'OCUPADA' %}background-color: #fff7ed; border-color: #fdba74 !important;{% elif m.estado == 'HABILITADA' %}background-color: #f0fdf4; border-color: #86efac !important;{% elif m.estado == 'RESERVADA' %}background-color: #eff6ff; border-color: #93c5fd !important;{% else %}background-color: #f8fafc; border-color: #cbd5e1 !important;{% endif %}">
                         <div>
                             <div class="d-flex justify-content-between align-items-center mb-1">
                                 <strong class="text-dark small">{{ m.identificador }}</strong>
@@ -316,6 +316,8 @@
                                 <span class="badge bg-success w-100 py-1" style="font-size: 0.7rem;">Libre</span>
                                 {% elif m.estado == 'OCUPADA' %}
                                 <span class="badge bg-warning text-dark w-100 py-1 fw-bold" style="font-size: 0.7rem;">En Atención</span>
+                                {% elif m.estado == 'RESERVADA' %}
+                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle w-100 py-1 fw-bold" style="font-size: 0.7rem;">Reservada</span>
                                 {% else %}
                                 <span class="badge bg-secondary w-100 py-1" style="font-size: 0.7rem;">Inactiva</span>
                                 {% endif %}
@@ -350,8 +352,12 @@
                             {% elif m.estado == 'OCUPADA' %}
                                 {% if m.tiene_deuda_abierta %}
                                     {% if caja_activa %}
-                                    <button type="button" class="btn btn-sm btn-success fw-bold py-1" style="font-size: 0.72rem;" data-mesa-action="cobrar" data-mesa-id="{{ m.id }}" data-mesa-nombre="{{ m.identificador }}" data-mesa-total="{{ m.total_abierto|stringformat:'.0f' }}">
+                                    <button type="button" class="btn btn-sm btn-success fw-bold py-1" style="font-size: 0.72rem;" data-mesa-action="cobrar" data-moneda-fisica="{{ m.moneda_fisica|yesno:'1,0' }}" data-mesa-id="{{ m.id }}" data-mesa-nombre="{{ m.identificador }}" data-mesa-total="{{ m.total_abierto|stringformat:'.0f' }}">
                                         <i class="bi bi-cash-coin me-1" aria-hidden="true"></i>Cobrar Mesa
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger fw-bold py-1"
+                                            data-anular-venta-id="{{ m.venta_abierta_id }}" data-anular-venta-total="{{ m.total_abierto|floatformat:'0u' }}" data-anular-estado="ABIERTA">
+                                        <i class="bi bi-shield-x me-1" aria-hidden="true"></i>Anular cuenta
                                     </button>
                                     <a href="{% url 'crear_ticket' %}?mesa_id={{ m.id }}" class="btn btn-sm btn-outline-dark fw-bold py-1" style="font-size: 0.72rem;">
                                         <i class="bi bi-plus-circle me-1" aria-hidden="true"></i>+ Pedido
@@ -370,6 +376,17 @@
                                     {% else %}
                                     <span class="badge bg-light text-muted border py-1" style="font-size: 0.68rem;">Requiere Caja Abierta</span>
                                     {% endif %}
+                                {% endif %}
+                            {% elif m.estado == 'RESERVADA' %}
+                                {% if caja_activa %}
+                                <button type="button" class="btn btn-sm btn-outline-primary fw-bold py-1" style="font-size: 0.72rem;" data-mesa-action="ocupar" data-mesa-estado="RESERVADA" data-mesa-id="{{ m.id }}" data-mesa-nombre="{{ m.identificador }}">
+                                    <i class="bi bi-calendar-check-fill me-1" aria-hidden="true"></i>Confirmar Reserva
+                                </button>
+                                <a href="{% url 'crear_ticket' %}?mesa_id={{ m.id }}" class="btn btn-sm btn-warning text-dark fw-bold py-1" style="font-size: 0.72rem;">
+                                    <i class="bi bi-cart-plus-fill me-1" aria-hidden="true"></i>Tomar Pedido
+                                </a>
+                                {% else %}
+                                <span class="badge bg-light text-muted border py-1" style="font-size: 0.68rem;">Requiere Caja Abierta</span>
                                 {% endif %}
                             {% endif %}
                         </div>
@@ -521,13 +538,13 @@
                             </td>
                             <td class="text-end">
                                 {% with ticket_imp=v.ticket_preferido %}
-                                {% if ticket_imp %}
+                                {% if ticket_imp and v.estado != 'ANULADA' and ticket_imp.pedido.estado != 'CANCELADO' %}
                                 <a href="{% url 'ver_imprimir_ticket_digital' ticket_imp.id %}" class="btn btn-sm btn-outline-dark rounded-pill px-3 me-1" title="Ver o imprimir ticket digital">
                                     <i class="bi bi-printer me-1" aria-hidden="true"></i> Ticket
                                 </a>
                                 {% endif %}
-                                {% if v.estado == 'PAGADA' %}
-                                <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-3" data-anular-venta-id="{{ v.id }}" data-anular-venta-total="{{ v.total|floatformat:0 }}">
+                                {% if v.estado == 'PAGADA' or v.estado == 'ABIERTA' and v.total >= 0 %}
+                                <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-3" data-anular-venta-id="{{ v.id }}" data-anular-venta-total="{{ v.total|floatformat:'0u' }}" data-anular-estado="{{ v.estado }}">
                                     <i class="bi bi-shield-x me-1" aria-hidden="true"></i> Anular Venta
                                 </button>
                                 {% elif not ticket_imp %}
@@ -547,7 +564,7 @@
 
     <!-- MODAL 1: APERTURA DE JORNADA Y CAJA INICIAL  -->
     <div class="modal fade" id="modalAbrirJornada" tabindex="-1" aria-labelledby="modalAbrirJornadaLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">
                 <div class="modal-header text-white" style="background: linear-gradient(135deg, #c62828 0%, #8e0000 100%);">
                     <h2 class="h5 modal-title fw-bold" id="modalAbrirJornadaLabel">
@@ -611,7 +628,7 @@
 
     <!-- MODAL 2: APERTURA DE CAJA INDIVIDUAL  -->
     <div class="modal fade" id="modalAbrirCaja" tabindex="-1" aria-labelledby="modalAbrirCajaLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">
                 <div class="modal-header text-dark" style="background: linear-gradient(135deg, #facc15 0%, #eab308 100%);">
                     <h2 class="h5 modal-title fw-bold" id="modalAbrirCajaLabel">
@@ -910,7 +927,7 @@
     
     <!-- MODAL ANTI-FRAUDE: ANULACIÓN DE VENTA CON SUPERVISIÓN -->
     <div class="modal fade" id="modalAnularVenta" tabindex="-1" aria-labelledby="modalAnularVentaLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">
                 <div class="modal-header bg-danger text-white">
                     <h2 class="h5 modal-title fw-bold" id="modalAnularVentaLabel">
@@ -920,6 +937,7 @@
                 </div>
                 <form id="formAnularVenta" method="POST" action="" autocomplete="off">
                     {% csrf_token %}
+                    <input type="hidden" name="estado_esperado">
                     <div class="modal-body p-4">
                         <div class="alert alert-warning border-0 rounded-3 small mb-3">
                             <i class="bi bi-exclamation-triangle-fill me-1"></i>
@@ -946,6 +964,12 @@
                         </div>
 
                         <div class="border-top pt-3 mt-3">
+                            {% if ruta_monitor_pos == 'administrador_pos' or request.user.is_superuser or request.user.perfil.rol == 'ADMINISTRADOR' %}
+                            <div class="alert alert-success border-0 rounded-3 small mb-0">
+                                <i class="bi bi-shield-check me-1" aria-hidden="true"></i>
+                                <strong>Autorización Directa de Administrador:</strong> Tu sesión de administración autoriza esta anulación directamente sin requerir credenciales adicionales.
+                            </div>
+                            {% else %}
                             <div class="d-flex align-items-center gap-2 mb-2">
                                 <i class="bi bi-key-fill text-danger" aria-hidden="true"></i>
                                 <span class="small fw-bold text-dark">Autorización de Supervisor Requerida</span>
@@ -963,6 +987,7 @@
                                     <input type="password" id="anularSupPass" name="supervisor_password" class="form-control form-control-sm" maxlength="30" placeholder="••••••••" required autocomplete="new-password" data-lpignore="true">
                                 </div>
                             </div>
+                            {% endif %}
                         </div>
                     </div>
                     <div class="modal-footer bg-light border-0 p-3">
@@ -984,12 +1009,13 @@
                 <i class="bi bi-shield-lock-fill text-danger" aria-hidden="true"></i>
             </div>
             <h2 class="h5 fw-bold text-dark mb-1" id="safariPosLockTitle">Terminal de Caja Protegido</h2>
-            <p class="text-muted small mb-1">Ingresa tu PIN de seguridad (4 dígitos) para operar</p>
+            <p class="text-muted small mb-1">{% if puede_configurar_pin %}Ingresa tu PIN de seguridad (4 dígitos) para operar{% else %}Ingresa tu contraseña para desbloquear la caja{% endif %}</p>
             <div class="badge bg-secondary-subtle text-dark border px-3 py-1 mb-3">
                 <i class="bi bi-person-badge me-1"></i> Cajero: {{ request.user.get_full_name|default:request.user.username }}
             </div>
 
             <!-- Visualizador de PIN Oculto (Cumple Regla Seguridad Contraseñas) -->
+            {% if puede_configurar_pin %}
             <div class="lock-pin-display mb-2">
                 <span class="pin-dot" id="pinDot0"></span>
                 <span class="pin-dot" id="pinDot1"></span>
@@ -997,11 +1023,13 @@
                 <span class="pin-dot" id="pinDot3"></span>
             </div>
 
+            {% endif %}
             <div id="pinErrorMessage" class="text-danger small fw-bold mb-2 invisible">
                 PIN incorrecto. Intenta de nuevo.
             </div>
 
             <!-- Teclado Numérico Táctil -->
+            {% if puede_configurar_pin %}
             <div class="lock-keypad">
                 <button type="button" class="btn-key" data-digit="1">1</button>
                 <button type="button" class="btn-key" data-digit="2">2</button>
@@ -1017,24 +1045,26 @@
                 <button type="button" class="btn-key btn-key-action text-primary" id="btnPinBackspace" aria-label="Borrar último dígito"><i class="bi bi-backspace" aria-hidden="true"></i></button>
             </div>
 
+            {% endif %}
             <div class="mt-3 pt-2 border-top text-start">
                 <label for="posLockPasswordInput" class="form-label small fw-bold text-dark mb-1">
                     <i class="bi bi-shield-check text-success me-1"></i> Desbloquear con contraseña de turno:
                 </label>
                 <div class="input-group input-group-sm mb-2">
-                    <input type="password" class="form-control" id="posLockPasswordInput" maxlength="30" placeholder="Ingresa tu contraseña" autocomplete="current-password">
+                    <input type="password" class="form-control" id="posLockPasswordInput" maxlength="256" placeholder="Ingresa tu contraseña" autocomplete="current-password">
                     <button type="button" class="btn btn-success fw-bold" id="btnPosVerificarPassword">
                         <i class="bi bi-unlock-fill me-1"></i> Desbloquear
                     </button>
                 </div>
 
+                {% if puede_configurar_pin %}
                 <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" id="btnToggleConfigPin">
                     <i class="bi bi-gear me-1"></i> Configurar / cambiar PIN numérico de terminal
                 </button>
                 <div id="panelConfigPinPos" class="d-none mt-2 p-2 rounded-3 bg-light border small">
                     <div class="mb-2">
                         <label for="posConfigCurrentPassword" class="form-label mb-1 fw-semibold">Contraseña actual</label>
-                        <input type="password" class="form-control form-control-sm" id="posConfigCurrentPassword" maxlength="30" placeholder="Tu contraseña actual" autocomplete="current-password">
+                        <input type="password" class="form-control form-control-sm" id="posConfigCurrentPassword" maxlength="256" placeholder="Tu contraseña actual" autocomplete="current-password">
                     </div>
                     <div class="mb-2">
                         <label for="posConfigNuevoPin" class="form-label mb-1 fw-semibold">Nuevo PIN numérico (4 dígitos)</label>
@@ -1044,6 +1074,7 @@
                         <i class="bi bi-key-fill me-1"></i> Guardar PIN cifrado
                     </button>
                 </div>
+                {% endif %}
             </div>
 
             <div class="d-flex justify-content-center gap-2 mt-3 flex-wrap">
@@ -1060,8 +1091,8 @@
     <div id="safariReadyAriaLive" class="visually-hidden" aria-live="assertive" aria-atomic="true"></div>
 
     <script src="{% static 'js/global/seguridad_sesion.js' %}?v=4.0"></script>
-    <script src="{% static 'js/global/safari_sync.js' %}?v=20261201-r7"></script>
-    <script src="{% static 'js/global/safari_audio_alerts.js' %}?v=20261201-r7"></script>
+    <script src="{% static 'js/global/safari_sync.js' %}?v=20261214-t3"></script>
+    <script src="{% static 'js/global/safari_audio_alerts.js' %}?v=20261214-t3"></script>
 
     <input type="hidden" id="csrfTokenVendedorGlobal" value="{{ csrf_token }}">
     {{ pedidos_cajero_data|json_script:"pedidosCajeroData" }}
@@ -1071,13 +1102,15 @@
         "urlCambiarEstadoPedido": "{% url 'cambiar_estado_pedido' %}",
         "urlVendedor": "{% url ruta_monitor_pos %}",
         "urlDesbloquearPin": "{% url 'api_desbloquear_pin_pos' %}",
+        "rutaMonitorPos": "{{ ruta_monitor_pos|default:'vendedor'|escapejs }}",
+        "usuarioEsAdmin": {% if ruta_monitor_pos == 'administrador_pos' or request.user.is_superuser or request.user.perfil.rol == 'ADMINISTRADOR' %}true{% else %}false{% endif %},
         "cajaActiva": {% if caja_activa %}true{% else %}false{% endif %},
         "posBloqueado": {% if pos_bloqueado %}true{% else %}false{% endif %},
         "esperadoEfectivo": {{ resumen_caja.total_efectivo_esperado|default:0|floatformat:"0u" }}
     }
     </script>
     <script src="{% static 'js/global/safari_utils.js' %}?v=1.0"></script>
-    <script src="{% static 'js/cajero/vendedor.js' %}?v=20261201-r7"></script>
+    <script src="{% static 'js/cajero/vendedor.js' %}?v=20261215-h2"></script>
     <footer class="py-3 text-center mt-auto safari-footer-institutional">
         <div class="container d-flex flex-column flex-md-row align-items-center justify-content-between gap-2">
             <div class="d-flex align-items-center justify-content-center gap-2">

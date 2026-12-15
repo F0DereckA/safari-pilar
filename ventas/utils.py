@@ -557,6 +557,10 @@ def registrar_precio_especial_auditoria(venta, detalle_venta, calculo_dict):
 
 # ==============================================================================
 
+def _nota_automatica_de_mesa(nota):
+    return 'Pedido Caja POS (Ronda #' in nota or (nota.startswith('Ronda #') and 'enviada por mesero' in nota)
+
+
 def _generar_contenido_ticket_estacion(
     pedido,
     items,
@@ -614,7 +618,8 @@ def _generar_contenido_ticket_estacion(
 
     lineas.append("----------------------------------------")
     lineas.append(f"{etiqueta_total}: {total_unidades} unid.")
-    if incluir_obs_general and pedido.observaciones and pedido.observaciones.strip():
+    if (incluir_obs_general and pedido.observaciones and pedido.observaciones.strip()
+            and not _nota_automatica_de_mesa(pedido.observaciones)):
         lineas.append(f"Obs. General: {pedido.observaciones.strip()[:70]}")
     lineas.append("========================================")
     return "\n".join(lineas)
@@ -674,7 +679,7 @@ def desglose_venta(venta):
     }
 
 
-def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpresion=0, usuario_reimpresion=None):
+def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpresion=0, usuario_reimpresion=None, contenido_original=''):
 
     """
 
@@ -732,7 +737,18 @@ def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpre
 
     lineas.append("========================================")
 
-    lineas.append("CANT  DESCRIPCIÓN              TOTAL   ")
+    if venta.venta_origen_id:
+        lineas.append(f"ABONO PARCIAL - Cuenta #{venta.venta_origen_id}")
+        # Una copia conserva el saldo de ese abono, aunque haya nuevas rondas.
+        saldo = next((linea for linea in (contenido_original or '').splitlines()
+                      if linea.startswith('Saldo tras este abono:')), None)
+        if not saldo and not es_reimpresion:
+            saldo = f"Saldo tras este abono: ${int(venta.venta_origen.total):,}".replace(',', '.')
+        if saldo:
+            lineas.append(saldo)
+        lineas.append(f"  1x  Abono a cuenta      ${int(venta.get_subtotal_consumo()):,}".replace(',', '.'))
+    else:
+        lineas.append("CANT  DESCRIPCIÓN              TOTAL   ")
 
     lineas.append("----------------------------------------")
 
@@ -966,7 +982,45 @@ def obtener_o_crear_punto_impresion(tipo_destino, punto_venta=None):
 
 
 
-def enviar_a_impresora(ticket, usuario=None, forzar_reintento=False):
+def ticket_anulado(ticket):
+    from django.db.models import Q
+    from .models import Ticket
+
+    return Ticket.objects.filter(pk=ticket.pk).filter(
+        Q(venta__estado='ANULADA') | Q(pedido__estado='CANCELADO') | Q(pedido__venta__estado='ANULADA')
+    ).exists()
+
+
+def actualizar_mesa_impresion(venta):
+    """Conservar importes y detalle original al trasladar la cuenta."""
+    from django.db.models import Q
+    from .models import Ticket
+
+    venta.abonos_parciales.filter(estado='PAGADA').update(mesa=venta.mesa)
+    ids = Ticket.objects.filter(
+        Q(venta=venta) | Q(pedido__venta=venta) | Q(venta__venta_origen=venta, venta__estado='PAGADA')
+    ).values('pk')
+    for ticket in Ticket.objects.select_for_update().filter(pk__in=ids):
+        if ticket.tipo_destino == 'COMPROBANTE':
+            prefijo = 'Modalidad: '
+            ubicacion = f'Consumo en Mesa {venta.mesa.identificador}'
+        else:
+            prefijo = 'Ubicación: '
+            ubicacion = f'Mesa: {venta.mesa.identificador} (Salón)'
+        lineas = (ticket.contenido_impresion or '').splitlines()
+        for i, linea in enumerate(lineas):
+            if linea.startswith(prefijo):
+                lineas[i] = prefijo + ubicacion
+                # En tickets antiguos la nota automática repite la mesa inicial.
+                ticket.contenido_impresion = '\n'.join(
+                    texto for texto in lineas
+                    if not (texto.startswith('Obs. General: ') and _nota_automatica_de_mesa(texto.removeprefix('Obs. General: ')))
+                )
+                ticket.save(update_fields=['contenido_impresion'])
+                break
+
+
+def enviar_a_impresora(ticket, usuario=None, forzar_reintento=False, contenido_override=None):
 
     """
 
@@ -984,6 +1038,7 @@ def enviar_a_impresora(ticket, usuario=None, forzar_reintento=False):
 
     from .models import RegistroImpresion
 
+    from contextlib import closing
     import socket
 
 
@@ -994,6 +1049,9 @@ def enviar_a_impresora(ticket, usuario=None, forzar_reintento=False):
 
 
 
+    if ticket_anulado(ticket):
+        return {'exito': False, 'ticket': ticket, 'anulado': True, 'error': 'Ticket anulado. Impresión bloqueada.'}
+    ticket.refresh_from_db()
     pv = ticket.get_punto_venta()
 
     if pv and not ticket.punto_venta:
@@ -1006,13 +1064,7 @@ def enviar_a_impresora(ticket, usuario=None, forzar_reintento=False):
 
     if punto_imp and punto_imp.id:
 
-        try:
-
-            punto_imp.refresh_from_db()
-
-        except Exception:
-
-            pass
+        punto_imp.refresh_from_db()
 
     ticket.punto_impresion = punto_imp
 
@@ -1110,19 +1162,17 @@ def enviar_a_impresora(ticket, usuario=None, forzar_reintento=False):
 
         try:
 
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as sock:
 
-            sock.settimeout(1.0)
+                sock.settimeout(1.0)
 
-            sock.connect((punto_imp.direccion_ip, punto_imp.puerto or 9100))
+                sock.connect((punto_imp.direccion_ip, punto_imp.puerto or 9100))
 
+                contenido_enviar = contenido_override if contenido_override is not None else (ticket.contenido_impresion or '')
 
+                payload = b'\x1b@' + contenido_enviar.encode('latin-1', errors='replace') + b'\n\n\n\x1dV1'
 
-            payload = b'\x1b@' + (ticket.contenido_impresion or '').encode('latin-1', errors='replace') + b'\n\n\n\x1dV1'
-
-            sock.sendall(payload)
-
-            sock.close()
+                sock.sendall(payload)
 
 
 
@@ -1486,57 +1536,53 @@ def reimprimir_ticket(ticket, usuario_solicitante=None):
 
 
 
-    ticket.numero_reimpresiones += 1
+    if ticket_anulado(ticket):
+        raise ValidationError('Ticket anulado. Reimpresión bloqueada.')
+    ticket.refresh_from_db()
+    num_reimpresion = ticket.numero_reimpresiones + 1
+    ahora_reimpresion = timezone.now()
+    contenido_preparado = ticket.contenido_impresion
 
-    ticket.es_reimpresion = True
-
-    ticket.ultima_reimpresion_por = usuario_solicitante
-
-    ticket.fecha_hora_reimpresion = timezone.now()
-
-
-
-    # Regenerar contenido con banner de reimpresión
-
+    # Preparar contenido con banner de reimpresión sin persistir hasta confirmar despacho
     if ticket.tipo_destino == 'COCINA' and ticket.pedido:
-
         items_cocina = [d for d in ticket.pedido.detalles.select_related('producto').all() if d.producto.get_destino_operativo() == 'COCINA']
-
-        ticket.contenido_impresion = generar_contenido_ticket_cocina(
-
+        contenido_preparado = generar_contenido_ticket_cocina(
             ticket.pedido, items_cocina, es_reimpresion=True,
-
-            num_reimpresion=ticket.numero_reimpresiones, usuario_reimpresion=usuario_solicitante
-
+            num_reimpresion=num_reimpresion, usuario_reimpresion=usuario_solicitante
         )
-
     elif ticket.tipo_destino == 'BARRA' and ticket.pedido:
-
         items_barra = [d for d in ticket.pedido.detalles.select_related('producto').all() if d.producto.get_destino_operativo() == 'BARRA']
-
-        ticket.contenido_impresion = generar_contenido_ticket_barra(
-
+        contenido_preparado = generar_contenido_ticket_barra(
             ticket.pedido, items_barra, es_reimpresion=True,
-
-            num_reimpresion=ticket.numero_reimpresiones, usuario_reimpresion=usuario_solicitante
-
+            num_reimpresion=num_reimpresion, usuario_reimpresion=usuario_solicitante
         )
-
     elif ticket.tipo_destino == 'COMPROBANTE' and ticket.venta:
-
-        ticket.contenido_impresion = generar_contenido_comprobante_venta(
-
+        contenido_preparado = generar_contenido_comprobante_venta(
             ticket.venta, es_reimpresion=True,
-
-            num_reimpresion=ticket.numero_reimpresiones, usuario_reimpresion=usuario_solicitante
-
+            contenido_original=ticket.contenido_impresion,
+            num_reimpresion=num_reimpresion, usuario_reimpresion=usuario_solicitante
         )
 
+    resultado = enviar_a_impresora(
+        ticket,
+        usuario=usuario_solicitante,
+        forzar_reintento=True,
+        contenido_override=contenido_preparado,
+    )
+    if not resultado['exito']:
+        if ticket.estado_impresion != 'FALLO':
+            raise ValidationError(resultado['error'])
+        return ticket
 
-
-    ticket.save()
-
-    enviar_a_impresora(ticket, usuario=usuario_solicitante, forzar_reintento=True)
+    ticket.numero_reimpresiones = num_reimpresion
+    ticket.es_reimpresion = True
+    ticket.ultima_reimpresion_por = usuario_solicitante
+    ticket.fecha_hora_reimpresion = ahora_reimpresion
+    ticket.contenido_impresion = contenido_preparado
+    ticket.save(update_fields=[
+        'numero_reimpresiones', 'es_reimpresion',
+        'ultima_reimpresion_por', 'fecha_hora_reimpresion', 'contenido_impresion',
+    ])
 
     return ticket
 
@@ -2115,7 +2161,7 @@ def calcular_tiempos_promedio_local(punto_venta=None, fecha=None, pedidos_qs=Non
 
 
     if pedidos_qs is not None:
-        qs = pedidos_qs
+        qs = pedidos_qs.exclude(venta__estado='ANULADA') if hasattr(pedidos_qs, 'exclude') else pedidos_qs
         if hasattr(qs, '_prefetch_related_lookups') and hasattr(qs, 'prefetch_related'):
             lookups = getattr(qs, '_prefetch_related_lookups', ()) or ()
             tiene_entregas = any(
@@ -2125,7 +2171,7 @@ def calcular_tiempos_promedio_local(punto_venta=None, fecha=None, pedidos_qs=Non
             if not tiene_entregas:
                 qs = qs.prefetch_related('entregas')
     else:
-        qs = Pedido.objects.prefetch_related('entregas')
+        qs = Pedido.objects.exclude(venta__estado='ANULADA').prefetch_related('entregas')
         if punto_venta:
             qs = qs.filter(models.Q(venta__punto_venta=punto_venta) | models.Q(venta__mesa__punto_venta=punto_venta))
         if fecha:
@@ -2258,7 +2304,7 @@ def calcular_tiempos_promedio_local(punto_venta=None, fecha=None, pedidos_qs=Non
 
 
 
-def validar_ocupacion_mesa(mesa, permitir_si_misma_venta=None):
+def validar_ocupacion_mesa(mesa, permitir_si_misma_venta=None, confirmar_reserva=False):
 
     """
 
@@ -2267,6 +2313,8 @@ def validar_ocupacion_mesa(mesa, permitir_si_misma_venta=None):
     Lanza ValidationError si:
 
     - La mesa está INACTIVA o en mantenimiento.
+
+    - La mesa está RESERVADA sin confirmación explícita de reserva.
 
     - La mesa ya se encuentra ocupada por otra atención activa (doble ocupación).
 
@@ -2285,6 +2333,12 @@ def validar_ocupacion_mesa(mesa, permitir_si_misma_venta=None):
     if mesa.estado == 'INACTIVA':
 
         raise ValidationError(f"La mesa '{mesa.identificador}' está inactiva o en mantenimiento y no puede ser ocupada (RF17).")
+
+
+
+    if mesa.estado == 'RESERVADA' and not confirmar_reserva:
+
+        raise ValidationError(f"La mesa '{mesa.identificador}' figura como RESERVADA. Confirma si deseas sentar a los comensales de la reserva.")
 
 
 
@@ -2357,6 +2411,8 @@ def _validar_jornada_y_caja_abierta_local(punto_venta, caja_asignada=None, exigi
         )
 
     if exigir_caja_asignada:
+        if lock and caja_asignada is not None:
+            caja_asignada = Caja.objects.select_for_update().filter(pk=caja_asignada.pk).first()
         if (
             caja_asignada is not None
             and caja_asignada.jornada_id == jornada.id
@@ -2370,8 +2426,15 @@ def _validar_jornada_y_caja_abierta_local(punto_venta, caja_asignada=None, exigi
             "Debes abrir tu caja operativa antes de atender clientes, asignar mesas o emitir tickets.",
         )
 
-    cajas_qs = Caja.objects.select_for_update() if lock else Caja.objects
-    caja = cajas_qs.filter(punto_venta=punto_venta, jornada=jornada, estado='ABIERTA').first()
+    if lock:
+        cajas_abiertas = list(
+            Caja.objects.select_for_update()
+            .filter(punto_venta=punto_venta, jornada=jornada, estado='ABIERTA')
+            .order_by('id')
+        )
+        caja = max(cajas_abiertas, key=lambda c: (c.fecha_hora_apertura or timezone.now(), c.id)) if cajas_abiertas else None
+    else:
+        caja = Caja.objects.filter(punto_venta=punto_venta, jornada=jornada, estado='ABIERTA').first()
     if not caja:
         caja_cerrada = Caja.objects.filter(punto_venta=punto_venta, jornada=jornada, estado='CERRADA').exists()
         if caja_cerrada:
@@ -2388,36 +2451,96 @@ def _validar_jornada_y_caja_abierta_local(punto_venta, caja_asignada=None, exigi
     return jornada, caja, None
 
 
+def _parsear_comensales_seguro(raw_val):
+    """Parsea cantidad de comensales en rango 1..99 o retorna None si viene vacío/inválido."""
+    if raw_val is None or str(raw_val).strip() == '':
+        return None
+    try:
+        num = int(str(raw_val).strip())
+        return max(1, min(99, num)) if num > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _validar_confirmacion_mesa_ajena(mesa, usuario, datos, desde_caja=False):
+    """Exige confirmación explícita si otro mesero interviene en una mesa con responsable asignado."""
+    if desde_caja or not mesa or not mesa.mesero_asignado_id or not usuario:
+        return
+    if mesa.mesero_asignado_id == usuario.id:
+        return
+    perfil = getattr(usuario, 'perfil', None)
+    if getattr(usuario, 'is_superuser', False) or getattr(usuario, 'is_staff', False):
+        return
+    if getattr(perfil, 'rol', '') in ('ADMINISTRADOR', 'CAJERO'):
+        return
+    confirmado = (
+        datos.get('confirmar_otro_mesero') in ('1', 'true', 'True', 'on')
+        or datos.get('modo_atencion') in ('colaborar', 'relevo')
+    )
+    if not confirmado:
+        nom = mesa.mesero_asignado.get_full_name() or mesa.mesero_asignado.username
+        raise ValidationError(
+            f"La mesa '{mesa.identificador}' está siendo atendida por {nom}. Confirma si deseas colaborar o tomar el relevo."
+        )
+
+
 @transaction.atomic
 def operar_mesa(accion, mesa_id, local, usuario, datos, caja_asignada=None, desde_caja=False):
-    if not str(mesa_id).isdigit():
+    mesa_id_str = '' if mesa_id is None else str(mesa_id).strip()
+    if isinstance(mesa_id, bool) or not (mesa_id_str.isascii() and mesa_id_str.isdigit()):
         raise ValidationError("Debes especificar una mesa válida para operar.")
-    mesa = Mesa.objects.select_for_update().filter(pk=mesa_id, punto_venta=local).first()
-    if not mesa:
+    mesa_pk = int(mesa_id_str)
+    if mesa_pk <= 0 or mesa_pk > 9_223_372_036_854_775_807:
+        raise ValidationError("Debes especificar una mesa válida para operar.")
+    if not Mesa.objects.filter(pk=mesa_pk, punto_venta=local).exists():
         raise ValidationError("La mesa solicitada no existe o no pertenece a este local.")
     if accion == 'liberar_mesa':
+        mesa = Mesa.objects.select_for_update().filter(pk=mesa_pk, punto_venta=local).first()
+        if not mesa:
+            raise ValidationError("La mesa solicitada no existe o no pertenece a este local.")
+        _validar_confirmacion_mesa_ajena(mesa, usuario, datos, desde_caja=desde_caja)
         exito, mensaje = liberar_mesa_operativa(mesa, usuario=usuario)
         if not exito:
             raise ValidationError(mensaje)
         return {'mensaje': mensaje, 'error': None}, None
 
-    if caja_asignada:
-        caja_asignada = Caja.objects.select_for_update().get(pk=caja_asignada.pk)
+    # Orden canónico de locks para evitar deadlocks: Jornada -> Caja -> Mesa -> Venta.
     jornada, caja, error = _validar_jornada_y_caja_abierta_local(local, caja_asignada, desde_caja, lock=True)
     if error:
         raise ValidationError(error)
+    mesa = Mesa.objects.select_for_update().filter(pk=mesa_pk, punto_venta=local).first()
+    if not mesa:
+        raise ValidationError("La mesa solicitada no existe o no pertenece a este local.")
     if accion == 'ocupar_mesa':
-        validar_ocupacion_mesa(mesa)
-        mesa.ocupar()
-        return {'mesa_id': mesa.pk, 'estado': mesa.estado, 'mensaje': f"Mesa {mesa.identificador} asignada y ocupada."}, None
+        confirmar_reserva = datos.get('confirmar_reserva') in ('1', 'true', 'True', 'on')
+        validar_ocupacion_mesa(mesa, confirmar_reserva=confirmar_reserva)
+        comensales = _parsear_comensales_seguro(datos.get('comensales'))
+        if (
+            comensales
+            and mesa.capacidad
+            and comensales > mesa.capacidad
+            and datos.get('confirmar_capacidad') not in ('1', 'true', 'True', 'on')
+        ):
+            raise ValidationError(
+                f"La {mesa.identificador} tiene capacidad para {mesa.capacidad} personas (seleccionaste {comensales}). Confirma si deseas ocuparla igual."
+            )
+        mesa.ocupar(usuario=(usuario if not desde_caja else None), comensales=comensales)
+        return {
+            'mesa_id': mesa.pk,
+            'estado': mesa.estado,
+            'mesero_asignado_id': mesa.mesero_asignado_id,
+            'comensales_actuales': mesa.comensales_actuales,
+            'mensaje': f"Mesa {mesa.identificador} asignada y ocupada.",
+        }, None
 
+    _validar_confirmacion_mesa_ajena(mesa, usuario, datos, desde_caja=desde_caja)
     venta = Venta.objects.select_for_update().filter(
         mesa=mesa, punto_venta=local, estado='ABIERTA', fecha_hora__date=jornada.fecha
     ).first()
     if not venta:
         raise ValidationError(f"La {mesa.identificador} no tiene consumos pendientes por cobrar hoy.")
     if not desde_caja and caja.pk != venta.caja_id:
-        caja = Caja.objects.select_for_update().filter(
+        caja = Caja.objects.filter(
             pk=venta.caja_id, punto_venta=local, jornada=jornada, estado='ABIERTA'
         ).first() or caja
     metodo = (datos.get('metodo_pago') or datos.get('pos_metodo_pago') or 'EFECTIVO').upper()
@@ -2428,25 +2551,75 @@ def operar_mesa(accion, mesa_id, local, usuario, datos, caja_asignada=None, desd
     return _liquidar_cuenta_mesa(venta, mesa, caja, usuario, datos, metodo)
 
 
+def linea_moneda_fisica(precio, cantidad, motivo):
+    # Usar la promoción aplicada a la ronda, incluso si después cambió el catálogo.
+    return precio in (1, 5) or (cantidad >= 2 and motivo in (
+        'Promo 2da unidad a $1 aplicada', 'Promo 2da unidad a $5 aplicada',
+    ))
+
+
+def cuenta_moneda_fisica(venta):
+    import re
+    from .models import OfertaTemporada
+
+    detalles = list(venta.detalles.select_related('producto').all())
+    if any(linea_moneda_fisica(d.precio_aplicado, d.cantidad, d.motivo_precio_especial) for d in detalles):
+        return True
+
+    if any(
+        reg.precio_aplicado in (1, 5)
+        or reg.motivo in ('Promo 2da unidad a $1 aplicada', 'Promo 2da unidad a $5 aplicada')
+        for reg in venta.registros_precios_especiales.all()
+    ):
+        return True
+
+    camp_ids = []
+    for nota in venta.pedidos.values_list('observaciones', flat=True):
+        for cid in re.findall(r'\[Campaña POS #(\d+)\]', nota or ''):
+            camp_ids.append(int(cid))
+    if camp_ids and OfertaTemporada.objects.filter(
+        pk__in=camp_ids,
+        tipo_campana='SEGUNDA_UNIDAD',
+        precio_segunda_unidad__in=(Decimal('1'), Decimal('5')),
+    ).exists():
+        return True
+
+    if detalles:
+        suma_detalles = sum((Decimal(str(d.subtotal or 0)) for d in detalles), Decimal('0'))
+        total_antes_abonos = Decimal(str(venta.total or 0)) + Decimal(str(venta.monto_abonado_parcial or 0))
+        if total_antes_abonos < suma_detalles:
+            for camp in OfertaTemporada.objects.filter(
+                activa=True,
+                tipo_campana='SEGUNDA_UNIDAD',
+                precio_segunda_unidad__in=(Decimal('1'), Decimal('5')),
+            ):
+                if camp.es_vigente() and camp.calcular_descuento(suma_detalles, items=detalles) > Decimal('0'):
+                    return True
+
+    return False
+
+
 def _liquidar_cuenta_mesa(venta, mesa, caja, usuario, datos, metodo):
-    from django.db.models import Q
 
     monto = _parsear_decimal_finito(datos.get('monto_pago'))
     parcial = monto is not None and 0 < monto < venta.total
     consumo = monto if parcial else venta.total
     pct_raw = datos.get('porcentaje_propina')
-    if pct_raw is not None and pct_raw.strip():
+    monto_propina_raw = datos.get('monto_propina')
+    pct_str = '' if pct_raw is None else str(pct_raw).strip()
+    monto_propina_str = '' if monto_propina_raw is None else str(monto_propina_raw).strip()
+    if pct_str and pct_str.lower() != 'manual':
         try:
-            porcentaje = max(0, min(100, int(pct_raw)))
+            porcentaje = max(0, min(100, int(pct_str)))
         except ValueError:
             porcentaje = 0
         propina = Decimal(round(consumo * porcentaje / 100))
-    elif datos.get('monto_propina', '').strip():
-        propina, porcentaje = _parsear_monto_propina_seguro(datos['monto_propina'], consumo)
+    elif monto_propina_str:
+        propina, porcentaje = _parsear_monto_propina_seguro(monto_propina_str, consumo)
     else:
         porcentaje = 10 if datos.get('incluir_propina') in ('1', 'true', 'on') else 0
         propina = Decimal(round(consumo * porcentaje / 100))
-    promo_moneda = venta.detalles.filter(Q(producto__tipo_oferta='SEGUNDA_1') | Q(precio_aplicado__in=[1, 5])).exists()
+    promo_moneda = cuenta_moneda_fisica(venta)
     total, ajuste = calcular_redondeo_ley_20956(consumo + propina, metodo, tiene_promo_moneda_fisica=promo_moneda)
     cobro = Venta(venta_origen=venta, punto_venta=mesa.punto_venta, modalidad='MESA', mesa=mesa) if parcial else venta
     cobro.caja = caja
@@ -2521,7 +2694,11 @@ def liberar_mesa_operativa(mesa, usuario=None, forzar=False):
 
         mesa_lock.fecha_ocupacion = None
 
-        mesa_lock.save(update_fields=['estado', 'fecha_ocupacion'])
+        mesa_lock.mesero_asignado = None
+
+        mesa_lock.comensales_actuales = 0
+
+        mesa_lock.save(update_fields=['estado', 'fecha_ocupacion', 'mesero_asignado', 'comensales_actuales'])
 
 
 
@@ -2872,34 +3049,28 @@ def generar_reporte_estadistico_integral(
 
 
     # 2. Resolución de PuntoVenta y Usuario
+    def _resolver_filtro_entidad(valor, modelo_cls):
+        es_consolidado = valor is None or (
+            isinstance(valor, str) and valor.strip().lower() in ('', 'todos')
+        )
+        if isinstance(valor, modelo_cls):
+            return valor, False, valor.pk
+        if es_consolidado:
+            return None, False, None
+        if isinstance(valor, bool) or not isinstance(valor, (int, str)):
+            return None, True, None
+        val_str = str(valor).strip()
+        if not (val_str.isascii() and val_str.isdigit()):
+            return None, True, None
+        pk_val = int(val_str)
+        if pk_val <= 0 or pk_val > 9_223_372_036_854_775_807:
+            return None, True, None
+        obj = modelo_cls.objects.filter(id=pk_val).first()
+        return (obj, obj is None, pk_val)
 
-    pv_obj = None
-
-    if punto_venta:
-
-        if isinstance(punto_venta, (int, str)) and str(punto_venta).isdigit():
-
-            pv_obj = PuntoVenta.objects.filter(id=int(punto_venta)).first()
-
-        elif isinstance(punto_venta, PuntoVenta):
-
-            pv_obj = punto_venta
-
-
-
-    user_obj = None
-
-    if usuario:
-
-        if isinstance(usuario, (int, str)) and str(usuario).isdigit():
-
-            user_obj = User.objects.filter(id=int(usuario)).first()
-
-        elif isinstance(usuario, User):
-
-            user_obj = usuario
-
-
+    pv_obj, pv_invalido, pv_pk = _resolver_filtro_entidad(punto_venta, PuntoVenta)
+    user_obj, user_invalido, user_pk = _resolver_filtro_entidad(usuario, User)
+    filtro_invalido = pv_invalido or user_invalido
 
     # 3. Base QuerySet de Ventas Pagadas (excluye estrictamente ventas anuladas)
     inicio_dt, fin_dt = _rango_dt_local(fecha_inicio, fecha_fin)
@@ -2914,21 +3085,17 @@ def generar_reporte_estadistico_integral(
         fecha_hora__lt=fin_dt,
     )
 
+    if filtro_invalido:
+        ventas_base = ventas_base.none()
+        anuladas_base = anuladas_base.none()
+    else:
+        if pv_obj:
+            ventas_base = ventas_base.filter(punto_venta=pv_obj)
+            anuladas_base = anuladas_base.filter(punto_venta=pv_obj)
 
-
-    if pv_obj:
-
-        ventas_base = ventas_base.filter(punto_venta=pv_obj)
-
-        anuladas_base = anuladas_base.filter(punto_venta=pv_obj)
-
-
-
-    if user_obj:
-
-        ventas_base = ventas_base.filter(cajero=user_obj)
-
-        anuladas_base = anuladas_base.filter(cajero=user_obj)
+        if user_obj:
+            ventas_base = ventas_base.filter(cajero=user_obj)
+            anuladas_base = anuladas_base.filter(cajero=user_obj)
 
 
 
@@ -3073,34 +3240,45 @@ def generar_reporte_estadistico_integral(
         creado_en__lt=fin_dt,
     ).select_related('venta', 'venta__punto_venta', 'venta__mesa').prefetch_related('entregas')
 
-    if pv_obj:
-
-        pedidos_qs = pedidos_qs.filter(Q(venta__punto_venta=pv_obj) | Q(venta__mesa__punto_venta=pv_obj))
+    if filtro_invalido:
+        pedidos_qs = pedidos_qs.none()
+    else:
+        if pv_obj:
+            pedidos_qs = pedidos_qs.filter(Q(venta__punto_venta=pv_obj) | Q(venta__mesa__punto_venta=pv_obj))
+        if user_obj:
+            pedidos_qs = pedidos_qs.filter(venta__cajero=user_obj)
 
     tiempos_metricas = calcular_tiempos_promedio_local(pedidos_qs=pedidos_qs)
 
-
-
     # 7. Ocupación de mesas (RF18.6)
-
-    ocupacion_metricas = calcular_metricas_ocupacion_local(pv_obj)
-
-
+    if pv_invalido:
+        ocupacion_metricas = {
+            'total_mesas': 0,
+            'mesas_libres': 0,
+            'mesas_ocupadas': 0,
+            'mesas_inactivas': 0,
+            'mesas_reservadas': 0,
+            'tasa_ocupacion_porcentaje': 0.0,
+            'promedio_duracion_ocupacion_minutos': 0.0,
+        }
+    else:
+        ocupacion_metricas = calcular_metricas_ocupacion_local(pv_obj)
 
     # 8. Serie mensual histórica real para gráficos y tablas
-
     meses_nombres = {
-
         1: "Ene", 2: "Feb", 3: "Mar", 4: "Abr", 5: "May", 6: "Jun",
-
         7: "Jul", 8: "Ago", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dic"
-
     }
 
     hace_15_meses = _inicio_ultimos_15_meses(hoy)
     ventas_totales_chart = Venta.objects.filter(estado='PAGADA', fecha_hora__gte=hace_15_meses)
-    if pv_obj:
-        ventas_totales_chart = ventas_totales_chart.filter(punto_venta=pv_obj)
+    if filtro_invalido:
+        ventas_totales_chart = ventas_totales_chart.none()
+    else:
+        if pv_obj:
+            ventas_totales_chart = ventas_totales_chart.filter(punto_venta=pv_obj)
+        if user_obj:
+            ventas_totales_chart = ventas_totales_chart.filter(cajero=user_obj)
 
 
 
@@ -3310,16 +3488,21 @@ def generar_reporte_estadistico_integral(
             'fecha_fin_str': fecha_fin.strftime('%Y-%m-%d'),
 
             'punto_venta': pv_obj,
-
             'punto_venta_id': pv_obj.id if pv_obj else None,
-
-            'punto_venta_nombre': pv_obj.nombre if pv_obj else "Todos los Locales (Consolidado General)",
-
+            'punto_venta_nombre': (
+                pv_obj.nombre if pv_obj else (
+                    (f"Local #{pv_pk} no encontrado" if (pv_pk is not None and pv_pk > 0) else "Local no encontrado (ID inválido)")
+                    if pv_invalido else "Todos los Locales (Consolidado General)"
+                )
+            ),
             'usuario': user_obj,
-
             'usuario_id': user_obj.id if user_obj else None,
-
-            'usuario_nombre': (user_obj.get_full_name() or user_obj.username) if user_obj else "Todos los Colaboradores",
+            'usuario_nombre': (
+                (user_obj.get_full_name() or user_obj.username) if user_obj else (
+                    (f"Usuario #{user_pk} no encontrado" if (user_pk is not None and user_pk > 0) else "Usuario no encontrado (ID inválido)")
+                    if user_invalido else "Todos los Colaboradores"
+                )
+            ),
 
             'modalidad': modalidad or 'TODAS',
 

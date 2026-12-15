@@ -469,6 +469,13 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
         self.client.post(reverse('anular_venta', args=[venta.pk]), {'motivo_anulacion': 'Comanda duplicada'})
         anulado.refresh_from_db()
         self.assertEqual((anulado.estado, anulado.estado_cocina, anulado.estado_barra), ('CANCELADO',) * 3)
+        self.client.force_login(self.cocinero_user)
+        for zona in ('cocina', 'barra'):
+            pantalla = self.client.get(reverse(zona))
+            self.assertIn(anulado.pk, pantalla.context['anulados_ids'])
+            self.assertNotContains(pantalla, f'data-pedido-id="{anulado.pk}"')
+            self.assertEqual(pedido.pk in pantalla.context['anulados_ids'], zona == 'cocina')
+        self.client.force_login(self.admin_user)
         _, cancelado = self._crear_comanda(caja, None, items, modalidad='VENTA_RAPIDA')
         self.client.post(reverse('cambiar_estado_pedido'), {'pedido_id': cancelado.pk, 'nuevo_estado': 'CANCELADO'})
         self.assertFalse(cancelado.tickets.exclude(estado='FINALIZADO').exists())
@@ -597,7 +604,7 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
         self.client.post(
             reverse('mesero'),
             {
-                'accion': 'enviar_comanda',
+                'accion': 'enviar_comanda', 'venta_id': 0,
                 'local_id': self.pv_central.id,
                 'mesa_id': self.mesa_m1.id,
                 'items_json': json.dumps([{'id': self.prod_cocina.id, 'cantidad': 1, 'nota': 'R1 Poco hecho'}]),
@@ -607,7 +614,7 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
         self.client.post(
             reverse('mesero'),
             {
-                'accion': 'enviar_comanda',
+                'accion': 'enviar_comanda', 'venta_id': self.mesa_m1.get_venta_activa().pk,
                 'local_id': self.pv_central.id,
                 'mesa_id': self.mesa_m1.id,
                 'items_json': json.dumps([{'id': self.prod_barra.id, 'cantidad': 1, 'nota': 'R2 Sin hielo'}]),
@@ -661,7 +668,7 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
         resp_mes_lim = self.client.post(
             reverse('mesero'),
             {
-                'accion': 'enviar_comanda',
+                'accion': 'enviar_comanda', 'venta_id': self.mesa_m1.get_venta_activa().pk,
                 'local_id': self.pv_central.id,
                 'mesa_id': self.mesa_m1.id,
                 'items_json': json.dumps([{'id': self.prod_cocina.id, 'cantidad': 1, 'nota': nota_excesiva}]),
@@ -770,7 +777,7 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
         self.assertFalse(rechazo.json()['ok'])
 
         pedido = salon.post(reverse('mesero'), {
-            'accion': 'enviar_comanda', 'local_id': self.pv_central.pk, 'mesa_id': self.mesa_m1.pk,
+            'accion': 'enviar_comanda', 'venta_id': 0, 'local_id': self.pv_central.pk, 'mesa_id': self.mesa_m1.pk,
             'items_json': json.dumps([{'id': p.pk, 'cantidad': 1} for p in (self.prod_cocina, self.prod_barra)]),
         }, **ajax)
         self.assertEqual(pedido.status_code, 200)
@@ -864,7 +871,7 @@ class KdsCocinaBarraYComentariosTests(SafariDemoTestCase):
         resp_cmd = self.client.post(
             reverse('mesero'),
             {
-                'accion': 'enviar_comanda',
+                'accion': 'enviar_comanda', 'venta_id': 0,
                 'local_id': self.pv_central.id,
                 'mesa_id': self.mesa_m1.id,
                 'items_json': json.dumps([

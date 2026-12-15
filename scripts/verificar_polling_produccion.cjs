@@ -28,6 +28,7 @@ async function verifyPolling([file, name, versionVar, schedule]) {
         querySelectorAll: selector => selector === '.input-arqueo' ? [cashInput] : [], visibilityState: 'visible',
     };
     let htmlRequests = 0;
+    let syncRequests = 0;
     let scheduled = 0;
     let failHtml = true;
     let deltaVersion = 'v1';
@@ -37,6 +38,7 @@ async function verifyPolling([file, name, versionVar, schedule]) {
         document: doc, URLSearchParams, Set, Array, Number, String, console,
         window: { location: { href: 'http://test/screen/', search: '' }, scrollY: 0, scrollTo() {}, SafariSync: {
             revision: 0, reconcileReady() {}, async fetch(url) {
+                syncRequests++;
                 if (url.includes('/api/')) return { ok: true, json: async () => {
                     if (duringDelta) duringDelta();
                     return { ok: true, version: deltaVersion, activos_ids: [], listos_detalle: [] };
@@ -60,6 +62,14 @@ async function verifyPolling([file, name, versionVar, schedule]) {
         refrescarBadgesMesasSalon() {}, KdsAudio: { emitirCampanaComanda() {} },
     };
     vm.createContext(context);
+    if (file === 'mesero/mesero.js') {
+        context.carritosPorMesa = {};
+        for (const helper of ['guardarBorradorMesaActual', 'retirarAgotadosDeBorradores']) {
+            const from = source.indexOf(`function ${helper}(`);
+            assert.ok(from >= 0, helper);
+            vm.runInContext(source.slice(from, source.indexOf('\n}\n', from) + 2), context);
+        }
+    }
     if (file === 'cajero/vendedor.js') {
         const cashInitial = source.match(/(?:const|let) (?:ESPERADO_EFECTIVO|esperadoEfectivo) = Number\(vendedorConfig\.esperadoEfectivo \|\| 0\);/)[0];
         const cashStart = source.indexOf('function calcularArqueoCaja()');
@@ -104,6 +114,35 @@ async function verifyPolling([file, name, versionVar, schedule]) {
         duringDelta = null;
         await context[name]();
         assert.equal(context[versionVar], 'v3', `${file}: recupera la sincronizacion tras descartar el delta atrasado`);
+        const beforeModal = { htmlRequests, syncRequests };
+        doc.querySelector = selector => selector.includes('.modal.show') ? {} : null;
+        deltaVersion = 'modal';
+        await context[name]();
+        assert.equal(syncRequests, beforeModal.syncRequests + 1, 'Mantiene el delta con modal abierto');
+        assert.equal(htmlRequests, beforeModal.htmlRequests, 'No reemplaza formularios abiertos');
+        assert.equal(context[versionVar], 'v3');
+        doc.querySelector = () => null;
+    }
+    if (file === 'cajero/vendedor.js') {
+        const beforeLock = { scheduled, syncRequests, readyUpdates };
+        let locked = true;
+        context.PosPinLock = { estaBloqueado: () => locked };
+        deltaVersion = 'v4';
+        await context[name]();
+        assert.equal(syncRequests, beforeLock.syncRequests, 'PIN bloqueado impide consultas');
+        assert.equal(scheduled, beforeLock.scheduled + 1, 'El bloqueo conserva el siguiente ciclo');
+        assert.equal(context.actualizandoVendedor, false);
+        locked = false;
+        await context[name]();
+        assert.equal(context[versionVar], 'v4');
+        assert.ok(readyUpdates > beforeLock.readyUpdates, 'El desbloqueo recupera las alertas');
+        const updatesBeforeDelta = readyUpdates;
+        deltaVersion = 'v5';
+        duringDelta = () => { locked = true; };
+        await context[name]();
+        assert.equal(readyUpdates, updatesBeforeDelta, 'Descarta avisos que llegaron durante el bloqueo');
+        assert.equal(context[versionVar], 'v4');
+        console.log('OK PIN de caja y recuperación de alertas');
     }
     console.log(`OK ${file}: error, recuperación, delta estable y segundo cambio`);
 }
@@ -224,10 +263,16 @@ function verifyRounding() {
     const cashierEnd = cashier.indexOf('\n            };', cashierStart) + '\n            };'.length;
     fields.swalMetodoPago = { value: 'EFECTIVO' };
     fields.swalMontoPago = { value: '10005' };
-    const cashierContext = { document, totalNum: 10005, porcentajeSeleccionado: 0 };
+    const cashierContext = { document, totalNum: 10005, porcentajeSeleccionado: 0, monedaFisica: false };
     vm.createContext(cashierContext);
     vm.runInContext(cashier.slice(cashierStart, cashierEnd) + '\nrecalcularDesglose();', cashierContext);
     assert.equal(fields.swalResumenTotalFinal.innerText.replace(/\D/g, ''), '10000', 'Caja: total terminado en 5 baja');
+    cashierContext.monedaFisica = true;
+    waiterContext.cuentasAbiertas[1].moneda_fisica = true;
+    vm.runInContext('recalcularDesglose()', cashierContext);
+    waiterContext.actualizarTotalConRedondeo();
+    assert.equal(fields.swalResumenTotalFinal.innerText.replace(/\D/g, ''), '10005', 'Caja conserva la promoción aplicada');
+    assert.equal(fields.modalCerrarTotal.innerText.replace(/\D/g, ''), '10005', 'Mesero conserva la promoción aplicada');
     console.log('OK redondeo: diez terminaciones, debito, promo y cobro de mesa en Cajero/Mesero');
 }
 
@@ -353,6 +398,67 @@ async function verifyInternalConsumptionUI() {
     console.log('OK consumo interno: colaborador, registro, aviso real, limpieza y recuperacion ante errores');
 }
 
+async function verifyOfflineOrders() {
+    const source = fs.readFileSync(path.join(root, 'static/js/mesero/mesero.js'), 'utf8');
+    const start = source.indexOf('function guardarComandaOffline(');
+    const end = source.indexOf("window.addEventListener('online'", start);
+    assert.ok(start >= 0 && end > start);
+    let queue = null;
+    const sent = [], warnings = [];
+    const context = {
+        FormData, console, CLAVE_COLA_OFFLINE: 'cola',
+        localStorage: { getItem: () => queue, setItem(key, value) { queue = value; }, removeItem() { queue = null; } },
+        window: { location: { href: '/mesero/' } }, obtenerCsrfTokenMesero: () => '',
+        autoSincronizarMesasMesero() {}, Swal: { fire: options => warnings.push(options.text) },
+        async fetch(url, { body }) {
+            const id = body.get('venta_id');
+            sent.push(id);
+            const ok = id === '20';
+            return { ok, status: ok ? 200 : 409, headers: { get: () => 'application/json' },
+                json: async () => ok ? { ok, aviso_impresion: 'Reintentar ticket 20' } : { ok, cuenta_cambiada: true } };
+        },
+    };
+    vm.runInNewContext(source.slice(start, end), context);
+    for (const id of [20, 21, undefined]) context.guardarComandaOffline(1, 'Mesa 1', [], id);
+    await context.sincronizarColaOfflineMesero();
+    await context.sincronizarColaOfflineMesero();
+    assert.deepEqual(sent, ['20', '21']);
+    assert.deepEqual(warnings, ['Reintentar ticket 20']);
+    assert.equal(JSON.parse(queue).length, 2);
+    assert.ok(JSON.parse(queue).every(item => item.revisar_cuenta));
+    console.log('OK cola offline sin reenviar cuentas obsoletas ni duplicar pedidos por falla de impresión');
+}
+
+function verifyCancelledOrders() {
+    for (const [zone, tag, suffix] of [['cocina', 'Kds', ''], ['barra', 'Barra', 'Barra']]) {
+        const source = fs.readFileSync(path.join(root, 'static/js/kds', zone + '.js'), 'utf8');
+        const start = source.indexOf('function capturarTarjetasActivas');
+        const end = source.indexOf('function calibrarRelojServidor', start);
+        assert.ok(start >= 0 && end > start);
+        const panel = (ids, anulados = '') => ({
+            dataset: { anulados },
+            querySelectorAll: () => ids.map(pedidoId => ({ dataset: { pedidoId } })),
+        });
+        const banners = [];
+        let sounds = 0;
+        const context = {
+            document: { getElementById: () => panel(['4', '5', '6']) },
+            ['activosPrevios' + suffix + 'Inicializado']: false,
+            ['activosPrevios' + suffix + 'Map']: new Map(),
+            KdsAudio: { emitirAlertaAnulacion() { sounds++; } },
+            ['mostrarToast' + tag]: toast => assert.match(toast.title, /ANULADO/),
+            ['mostrarBannerAnulacion' + tag]: info => banners.push(info.id),
+        };
+        vm.runInNewContext(source.slice(start, end), context);
+        const detect = context['detectarComandasAnuladas' + tag];
+        detect(panel(['6'], '5,8'));
+        detect(panel(['6'], '5,8'));
+        assert.deepEqual(banners, ['5'], zone + ' solo avisa cancelaciones de tarjetas activas');
+        assert.equal(sounds, 1);
+    }
+    console.log('OK anulaciones confirmadas sin duplicados en Cocina y Barra');
+}
+
 function verifyDeferredReadyNotifications() {
     const source = fs.readFileSync(path.join(root, 'static/js/global/safari_audio_alerts.js'), 'utf8');
     const start = source.indexOf('const SafariReadyNotifier = (() => {');
@@ -361,7 +467,9 @@ function verifyDeferredReadyNotifications() {
     const events = {};
     let modalOpen = true;
     let shown = 0;
+    let removed = 0;
     const element = () => ({ dataset: {},
+        remove() { removed++; },
         classList: { add() {}, remove() {} }, setAttribute() {}, addEventListener() {},
         appendChild() {}, contains: () => false, matches: () => false,
     });
@@ -391,6 +499,13 @@ function verifyDeferredReadyNotifications() {
     assert.equal(shown, 0, 'Un aviso ya leido tampoco se presenta directamente');
     context.global.notifier.notifyReady({ key: '20:BARRA', pedido_id: 20, codigo: 'COM-0020' });
     assert.equal(shown, 1, 'Los pedidos pendientes de lectura conservan su aviso');
+    modalOpen = true;
+    context.global.notifier.notifyReady({ key: '21:COCINA', pedido_id: 21 });
+    context.global.notifier.reconcileListos([]);
+    assert.equal(removed, 1, 'Retira el aviso visible al anular');
+    modalOpen = false;
+    events['hidden.bs.modal']();
+    assert.equal(shown, 1, 'No reproduce la comanda anulada durante el modal');
     console.log('OK avisos diferidos: lectura durante modal, descarte de avisos leidos y aviso nuevo');
 }
 
@@ -436,13 +551,45 @@ async function verifySecondaryAdminBell() {
     console.log('OK campana secundaria: ruta declarada, formulario, fallback y actualizacion de alertas');
 }
 
+function verifySeasonalOffers() {
+    const source = fs.readFileSync(path.join(root, 'static/js/cajero/crear_ticket.js'), 'utf8');
+    const context = vm.createContext({
+        cantidades: {},
+        productos: { 1: { id: 1, precio_base: 5000 } },
+        pesosBalanzaCajero: {},
+        aplicaConvenioInstitucional: () => false,
+        ofertasPos: ['TODOS', 'DEBITO', 'EFECTIVO'].map((medio_pago_requerido, index) => ({
+            medio_pago_requerido, producto_especifico_id: 1, descuento_porcentaje: 10 * (index + 1),
+        })),
+    });
+    for (const name of ['calcularSubtotalItemJS', 'calcularLineaEfectivaPos',
+        '_calcularBaseOfertaPos', 'calcularDescuentoOfertaPos']) {
+        const start = source.indexOf(`function ${name}(`);
+        assert.ok(start >= 0, name);
+        vm.runInContext(source.slice(start, source.indexOf('\n}', start) + 2), context);
+    }
+    for (const [promo, qty, base] of [['2X1', 2, 5000], ['3X2', 3, 10000]]) {
+        context.productos[1].tipo_oferta = promo;
+        context.cantidades[1] = qty;
+        for (const [method, percent] of [[null, 10], ['DEBITO', 20], ['EFECTIVO', 30]]) {
+            // El total del pedido supera la base del producto incluido en la campaña.
+            const result = context.calcularDescuentoOfertaPos(20000, method);
+            assert.equal(result.descMedioPago, base * percent / 100, `${promo} / ${method ?? 'ABIERTA'}`);
+        }
+    }
+    console.log('OK campañas POS: 2x1 y 3x2 en cuenta abierta, débito y efectivo');
+}
+
 (async () => {
     for (const item of cases) await verifyPolling(item);
     await verifyReadyMonitor();
     await verifyAcknowledgement();
     verifyRounding();
+    verifySeasonalOffers();
     await verifyAdminAlertControls();
     await verifyInternalConsumptionUI();
+    await verifyOfflineOrders();
+    verifyCancelledOrders();
     verifyDeferredReadyNotifications();
     await verifySecondaryAdminBell();
 })().catch(error => { console.error(error); process.exitCode = 1; });

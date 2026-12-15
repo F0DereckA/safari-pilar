@@ -27,13 +27,23 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-function abrirModalAnular(ventaId, total) {
+function abrirModalAnular(ventaId, total, estado) {
     const form = document.getElementById('formAnularVenta');
+    if (!form) return;
     form.action = '/ventas/' + ventaId + '/anular/';
+    form.elements.estado_esperado.value = estado;
+    const totalLimpio = Number(String(total ?? '').replace(/[^\d.-]/g, ''));
+    const totalSeguro = Number.isFinite(totalLimpio) && totalLimpio >= 0 ? Math.round(totalLimpio) : 0;
     document.getElementById('lblVentaId').textContent = 'VEN-' + ventaId;
-    document.getElementById('lblVentaTotal').textContent = '$' + Number(total).toLocaleString('es-CL') + ' CLP';
+    document.getElementById('lblVentaTotal').textContent = '$' + totalSeguro.toLocaleString('es-CL') + ' CLP';
+    const motivoEl = document.getElementById('anularMotivo');
+    const supUserEl = document.getElementById('anularSupUser');
+    const supPassEl = document.getElementById('anularSupPass');
+    if (motivoEl) motivoEl.value = '';
+    if (supUserEl) supUserEl.value = '';
+    if (supPassEl) supPassEl.value = '';
     const modalEl = document.getElementById('modalAnularVenta');
-    const modal = new bootstrap.Modal(modalEl);
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
     modal.show();
 }
 
@@ -158,6 +168,10 @@ function renderizarTickets() {
 
             let statusBadgeHtml = '';
             let actionBtnHtml = '';
+            const puedeGestionarKds = Boolean(
+                typeof vendedorConfig !== 'undefined'
+                && (vendedorConfig.usuarioEsAdmin || vendedorConfig.rutaMonitorPos === 'administrador_pos')
+            );
 
             if (ticket.estadoBd === 'PENDIENTE') {
                 if (ticket.tieneCocina) {
@@ -165,11 +179,13 @@ function renderizarTickets() {
                 } else {
                     statusBadgeHtml = `<span class="badge-status status-barra"><i class="bi bi-hourglass-split"></i> Pendiente en Barra</span>`;
                 }
-                actionBtnHtml = `
-                    <button type="button" class="btn btn-sm btn-outline-success rounded-pill fw-bold" data-ticket-accion-id="${ticket.pedido_id}" data-ticket-nuevo-estado="LISTO">
-                        <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Marcar Listo
-                    </button>
-                `;
+                actionBtnHtml = puedeGestionarKds
+                    ? `
+                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill fw-bold" data-ticket-accion-id="${ticket.pedido_id}" data-ticket-nuevo-estado="LISTO">
+                            <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Marcar Listo
+                        </button>
+                    `
+                    : `<span class="badge bg-light text-secondary border px-2 py-1"><i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>En cola KDS</span>`;
             } else if (ticket.estadoBd === 'EN_PREPARACION') {
                 if (ticket.tieneListoParcial) {
                     const estListoNom = ticket.estadoCocina === 'LISTO' ? 'Cocina Listo' : 'Barra Listo';
@@ -179,16 +195,22 @@ function renderizarTickets() {
                 } else {
                     statusBadgeHtml = `<span class="badge-status status-barra"><i class="bi bi-cup-hot-fill"></i> Preparando en Barra</span>`;
                 }
-                actionBtnHtml = `
-                    <button type="button" class="btn btn-sm btn-outline-success rounded-pill fw-bold" data-ticket-accion-id="${ticket.pedido_id}" data-ticket-nuevo-estado="LISTO">
-                        <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Marcar Listo
-                    </button>
-                `;
+                if (puedeGestionarKds) {
+                    actionBtnHtml = `
+                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill fw-bold" data-ticket-accion-id="${ticket.pedido_id}" data-ticket-nuevo-estado="LISTO">
+                            <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Marcar Listo
+                        </button>
+                    `;
+                } else if (ticket.tieneListoParcial) {
+                    actionBtnHtml = `<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2 py-1"><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Listo parcial</span>`;
+                } else {
+                    actionBtnHtml = `<span class="badge bg-light text-secondary border px-2 py-1"><i class="bi bi-fire me-1" aria-hidden="true"></i>En preparación</span>`;
+                }
             } else if (ticket.estadoBd === 'LISTO') {
                 statusBadgeHtml = `<span class="badge-status status-listo"><i class="bi bi-bag-check-fill"></i> Listo para Entrega</span>`;
                 actionBtnHtml = `
                     <button type="button" class="btn btn-sm btn-success rounded-pill fw-bold" data-ticket-accion-id="${ticket.pedido_id}" data-ticket-nuevo-estado="ENTREGADO">
-                        <i class="bi bi-check-all me-1" aria-hidden="true"></i> Entregar a Comensal
+                        <i class="bi bi-check-all me-1" aria-hidden="true"></i> Servir / Entregar
                     </button>
                 `;
             } else {
@@ -204,12 +226,20 @@ function renderizarTickets() {
                 else if (it.cat === 'envasada') catBadge = '<span class="badge cat-envasada" style="font-size:0.65rem;">Envasada</span>';
                 else if (it.cat === 'cafeteria') catBadge = '<span class="badge cat-cafeteria" style="font-size:0.65rem;">Barra</span>';
 
+                const cantItem = Number(it.cant || 0);
+                const precioHist = it.precio_aplicado !== undefined && it.precio_aplicado !== null
+                    ? Number(it.precio_aplicado)
+                    : Number(it.precio || 0);
+                const subtotalLinea = it.subtotal !== undefined && it.subtotal !== null
+                    ? Number(it.subtotal)
+                    : (precioHist * cantItem);
+
                 itemsHtml += `
                     <div class="ticket-item-line">
                         <div>
-                            <strong>${it.cant}x</strong> ${escapeHtml(it.nombre)} ${catBadge}
+                            <strong>${cantItem}x</strong> ${escapeHtml(it.nombre)} ${catBadge}
                         </div>
-                        <span class="text-muted small">${formatearMoneda(it.precio * it.cant)}</span>
+                        <span class="text-muted small">${formatearMoneda(subtotalLinea)}</span>
                     </div>
                     ${it.nota ? `
                         <div class="ticket-item-nota">
@@ -326,13 +356,31 @@ async function cambiarEstadoTicket(pedidoId, nuevoEstado, btnEl = null) {
 }
 
 // Acciones rápidas de Salón desde Caja (Enviar clientes a mesa, Liberar mesa, Cobrar mesa)
-async function ocuparMesaCajero(mesaId, mesaNombre, btnEl = null) {
+async function ocuparMesaCajero(mesaId, mesaNombre, btnEl = null, estadoMesa = '') {
     if (btnEl && btnEl.disabled) return;
+    let confirmarReserva = false;
+    if (String(estadoMesa).toUpperCase() === 'RESERVADA') {
+        if (typeof swalWarningBootstrap !== 'undefined') {
+            const conf = await swalWarningBootstrap.fire({
+                title: 'Mesa Reservada',
+                text: `${mesaNombre || 'Esta mesa'} figura como RESERVADA. ¿Confirmas sentar a los comensales de la reserva?`,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: 'Sí, sentar reserva',
+                cancelButtonText: 'Cancelar'
+            });
+            if (!conf.isConfirmed) return;
+        }
+        confirmarReserva = true;
+    }
     if (btnEl) btnEl.disabled = true;
     try {
         const formData = new FormData();
         formData.append('accion', 'ocupar_mesa');
         formData.append('mesa_id', mesaId);
+        if (confirmarReserva) {
+            formData.append('confirmar_reserva', '1');
+        }
         formData.append('csrfmiddlewaretoken', obtenerCsrfTokenVendedor());
 
         const resp = await fetch((vendedorConfig.urlVendedor || window.location.pathname), {
@@ -408,70 +456,67 @@ async function liberarMesaCajero(mesaId, mesaNombre, btnEl = null) {
     }
 }
 
-async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
+async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto, monedaFisica = false) {
     let porcentajeSeleccionado = 10; // 10% sugerido por defecto (Ley N° 20.918)
     const totalNum = Math.max(0, Math.round(Number(totalAbierto) || 0));
 
     const htmlModal = `
-        <div class="text-start mb-2">
+        <div class="text-start">
             <div class="text-center py-2 mb-3 bg-light rounded-3 border">
-                <span class="text-muted small d-block">TOTAL CONSUMO EN MESA:</span>
+                <span class="text-muted small d-block fw-semibold">CONSUMO EN MESA</span>
                 <span class="text-success fs-3 fw-bold" id="swalTotalConsumoDisplay">$${totalNum.toLocaleString('es-CL')} CLP</span>
             </div>
 
-            <div class="mb-3">
-                <label class="form-label fw-bold small text-dark mb-1">Método de Pago:</label>
-                <select id="swalMetodoPago" class="form-select form-select-sm">
-                    <option value="EFECTIVO" selected>Efectivo (aplica redondeo Ley 20.956)</option>
-                    <option value="DEBITO">Tarjeta de Débito (Redcompra)</option>
-                    <option value="CREDITO">Tarjeta de Crédito</option>
-                    <option value="TRANSFERENCIA">Transferencia Electrónica</option>
-                </select>
-            </div>
-
-            <div class="mb-3">
-                <label class="form-label fw-bold small text-dark mb-1">Monto a Cobrar / Abono Parcial (CLP):</label>
-                <input type="number" id="swalMontoPago" class="form-control form-control-sm font-monospace" value="${totalNum}" min="1" max="${totalNum}">
-                <small class="text-muted" style="font-size: 0.72rem;">Deja el total o ingresa un monto menor para registrar un abono / división de cuenta (Split Bill).</small>
+            <div class="row g-2 mb-3">
+                <div class="col-12 col-sm-6">
+                    <label for="swalMetodoPago" class="form-label fw-bold small text-dark mb-1">Método de Pago</label>
+                    <select id="swalMetodoPago" class="form-select form-select-sm">
+                        <option value="EFECTIVO" selected>Efectivo</option>
+                        <option value="DEBITO">Débito</option>
+                        <option value="CREDITO">Crédito</option>
+                        <option value="TRANSFERENCIA">Transferencia</option>
+                    </select>
+                </div>
+                <div class="col-12 col-sm-6">
+                    <label for="swalMontoPago" class="form-label fw-bold small text-dark mb-1">Abono parcial <span class="text-muted fw-normal">(opc.)</span></label>
+                    <input type="number" id="swalMontoPago" class="form-control form-control-sm font-monospace" value="" placeholder="Total: $${totalNum.toLocaleString('es-CL')}" min="1" max="${Math.max(1, totalNum)}">
+                </div>
             </div>
 
             <div class="p-3 bg-light rounded-3 border mb-3">
                 <div class="d-flex align-items-center justify-content-between mb-2">
-                    <label class="fw-bold small text-dark mb-0">
-                        <i class="bi bi-heart-fill text-danger me-1"></i> Propina Voluntaria (Ley N° 20.918):
-                    </label>
-                    <span class="badge bg-secondary-subtle text-secondary px-2 py-1 rounded-pill small" style="font-size: 0.7rem;">Exenta de IVA</span>
+                    <span class="fw-bold small text-dark mb-0">
+                        <i class="bi bi-heart-fill text-danger me-1"></i> Propina Voluntaria (Ley N° 20.918)
+                    </span>
+                    <span class="badge bg-secondary-subtle text-secondary px-2 py-1 rounded-pill" style="font-size: 0.7rem;">Exenta de IVA</span>
                 </div>
-                <div class="btn-group w-100 mb-2" role="group" id="swalTipGroup">
+                <div class="btn-group w-100" role="group" id="swalTipGroup">
                     <button type="button" class="btn btn-sm btn-outline-secondary" data-pct="0">0%</button>
                     <button type="button" class="btn btn-sm btn-success fw-bold" data-pct="10">10%</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary" data-pct="15">15%</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary" data-pct="20">20%</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary" data-pct="custom">Otro $</button>
                 </div>
-                <div id="swalCustomTipContainer" class="mb-2 d-none">
+                <div id="swalCustomTipContainer" class="mt-2 d-none">
                     <div class="input-group input-group-sm">
                         <span class="input-group-text">$</span>
-                        <input type="number" id="swalCustomTipInput" class="form-control font-monospace" placeholder="Ingresa monto voluntario" min="0">
+                        <input type="number" id="swalCustomTipInput" class="form-control font-monospace" placeholder="Ingresa monto voluntario" aria-label="Monto voluntario de propina en pesos" min="0" max="10000000">
                     </div>
-                </div>
-                <div class="small text-muted" style="font-size: 0.7rem;">
-                    * 100% voluntaria para el personal de servicio. No se incluye en la base de IVA 19%.
                 </div>
             </div>
 
             <!-- Desglose Tributario y de Cobro en Vivo -->
-            <div class="card border rounded-3 p-2 bg-white" style="font-size: 0.78rem;">
+            <div class="card border rounded-3 p-3 bg-white" style="font-size: 0.8rem;">
                 <div class="d-flex justify-content-between text-muted py-1 border-bottom">
-                    <span>Subtotal Consumo (Alimentos/Bebidas):</span>
+                    <span>Subtotal Consumo (IVA incluido):</span>
                     <strong class="font-monospace text-dark" id="swalResumenConsumo">$0</strong>
                 </div>
                 <div class="d-flex justify-content-between text-muted py-1 border-bottom">
-                    <span>• Neto Imponible (19% IVA):</span>
+                    <span>• Monto Neto (Sin IVA):</span>
                     <span class="font-monospace" id="swalResumenNeto">$0</span>
                 </div>
                 <div class="d-flex justify-content-between text-muted py-1 border-bottom">
-                    <span>• IVA 19% (Gastronomía):</span>
+                    <span>• IVA (19%):</span>
                     <span class="font-monospace" id="swalResumenIva">$0</span>
                 </div>
                 <div class="d-flex justify-content-between text-success py-1 border-bottom fw-semibold">
@@ -482,7 +527,7 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
                     <span>Redondeo Ley 20.956 (Efectivo):</span>
                     <span class="font-monospace" id="swalResumenRedondeo">$0</span>
                 </div>
-                <div class="d-flex justify-content-between text-dark py-2 fs-6 fw-bold">
+                <div class="d-flex justify-content-between text-dark pt-2 fs-6 fw-bold">
                     <span>TOTAL A COBRAR:</span>
                     <span class="font-monospace text-primary fs-5" id="swalResumenTotalFinal">$0 CLP</span>
                 </div>
@@ -505,20 +550,26 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
             const recalcularDesglose = () => {
                 const metodo = document.getElementById('swalMetodoPago')?.value || 'EFECTIVO';
                 const inputMonto = document.getElementById('swalMontoPago');
-                const montoBase = Math.max(0, parseFloat(inputMonto?.value) || totalNum);
+                const rawMonto = (inputMonto?.value ?? '').trim();
+                let montoBase = totalNum;
+                if (rawMonto !== '') {
+                    const parsed = Number(rawMonto);
+                    montoBase = Number.isFinite(parsed) && parsed > 0 ? Math.min(Math.round(parsed), totalNum) : 0;
+                }
                 const neto = Math.round(montoBase / 1.19);
                 const iva = Math.round(montoBase * 19 / 119);
 
                 let propina = 0;
                 if (porcentajeSeleccionado === 'custom') {
-                    propina = Math.max(0, parseFloat(document.getElementById('swalCustomTipInput')?.value) || 0);
+                    const parsedTip = Number((document.getElementById('swalCustomTipInput')?.value ?? '').trim() || '0');
+                    propina = Number.isFinite(parsedTip) && parsedTip > 0 ? Math.round(parsedTip) : 0;
                 } else {
                     propina = Math.round(montoBase * (Number(porcentajeSeleccionado) / 100));
                 }
 
                 const totalSinRedondeo = montoBase + propina;
                 let ajusteRedondeo = 0;
-                if (metodo === 'EFECTIVO') {
+                if (metodo === 'EFECTIVO' && totalSinRedondeo > 5 && !monedaFisica) {
                     const resto = totalSinRedondeo % 10;
                     if (resto >= 1 && resto <= 5) {
                         ajusteRedondeo = -resto;
@@ -589,13 +640,32 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
         },
         preConfirm: () => {
             const metodo = document.getElementById('swalMetodoPago')?.value || 'EFECTIVO';
-            const monto = parseFloat(document.getElementById('swalMontoPago')?.value) || totalNum;
+            const rawMonto = (document.getElementById('swalMontoPago')?.value ?? '').trim();
+            let monto = totalNum;
+            if (rawMonto !== '') {
+                const parsed = Number(rawMonto);
+                if (!Number.isFinite(parsed) || parsed <= 0) {
+                    Swal.showValidationMessage('Ingresa un monto parcial válido mayor a $0 CLP (o deja vacío para cobrar el total).');
+                    return false;
+                }
+                if (parsed >= totalNum) {
+                    Swal.showValidationMessage(`Para abono parcial ingresa un monto menor a $${totalNum.toLocaleString('es-CL')} CLP. Para cobrar la cuenta completa, deja el campo vacío.`);
+                    return false;
+                }
+                monto = Math.round(parsed);
+            }
             let propinaCalculada = 0;
-            let pct = 0;
+            let pct = '';
 
             if (porcentajeSeleccionado === 'custom') {
-                propinaCalculada = Math.max(0, parseFloat(document.getElementById('swalCustomTipInput')?.value) || 0);
-                pct = monto > 0 ? Math.round((propinaCalculada / monto) * 100) : 0;
+                const rawTip = (document.getElementById('swalCustomTipInput')?.value ?? '').trim();
+                const parsedTip = rawTip === '' ? 0 : Number(rawTip);
+                if (!Number.isFinite(parsedTip) || parsedTip < 0) {
+                    Swal.showValidationMessage('Ingresa una propina válida mayor o igual a $0 CLP.');
+                    return false;
+                }
+                propinaCalculada = Math.round(parsedTip);
+                pct = '';
             } else {
                 pct = Number(porcentajeSeleccionado) || 0;
                 propinaCalculada = Math.round(monto * (pct / 100));
@@ -612,7 +682,7 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
         formData.append('mesa_id', mesaId);
         formData.append('metodo_pago', formValues.metodo);
         formData.append('monto_pago', formValues.monto);
-        formData.append('porcentaje_propina', String(formValues.porcentajePropina));
+        formData.append('porcentaje_propina', formValues.porcentajePropina === '' ? '' : String(formValues.porcentajePropina));
         formData.append('monto_propina', String(formValues.montoPropina));
         if (formValues.montoPropina > 0) {
             formData.append('incluir_propina', '1');
@@ -638,9 +708,9 @@ async function cobrarMesaCajero(mesaId, mesaNombre, totalAbierto) {
             if (window.SafariSyncBus) window.SafariSyncBus.publish({ type: 'mesa_estado', mesa_id: mesaId });
             await autoActualizarVendedor(true);
             swalWithBootstrapButtons.fire({
-                title: '¡Mesa Cobrada y Liberada!',
-                text: data.mensaje || `Cuenta de ${mesaNombre} pagada con éxito.`,
-                icon: 'success'
+                title: data.es_parcial ? '¡Abono Parcial Registrado!' : '¡Mesa Cobrada y Liberada!',
+                text: [data.mensaje || `Cuenta de ${mesaNombre} pagada con éxito.`, data.aviso_impresion].filter(Boolean).join(' '),
+                icon: data.aviso_impresion ? 'warning' : 'success'
             });
         } else {
             swalDangerBootstrap.fire({
@@ -727,9 +797,6 @@ function programarSyncVendedor(delayMs) {
 }
 
 async function autoActualizarVendedor(forzar = false) {
-    if (typeof PosPinLock !== 'undefined' && PosPinLock.estaBloqueado?.()) {
-        return;
-    }
     if (typeof document !== 'undefined' && document.visibilityState && document.visibilityState !== 'visible') {
         return;
     }
@@ -737,12 +804,11 @@ async function autoActualizarVendedor(forzar = false) {
         syncPendienteVendedor = true;
         return;
     }
-    if (!forzar && (document.querySelector('.modal.show') || document.querySelector('.swal2-container'))) {
-        programarSyncVendedor();
-        return;
-    }
     actualizandoVendedor = true;
     try {
+        if (typeof PosPinLock !== 'undefined' && PosPinLock.estaBloqueado?.()) {
+            return;
+        }
         let versionPendiente = null;
         const revisionLecturas = window.SafariSync.revision;
         const deltaUrl = '/api/sincronizacion/estado/' + window.location.search;
@@ -755,6 +821,7 @@ async function autoActualizarVendedor(forzar = false) {
             if (!deltaResp.ok) throw new Error('Estado temporalmente no disponible');
             if (deltaResp.ok) {
                 const delta = await deltaResp.json();
+                if (typeof PosPinLock !== 'undefined' && PosPinLock.estaBloqueado?.()) return;
                 if (revisionLecturas !== window.SafariSync.revision) return;
                 if (window.SafariSync.checkLocalChange?.(delta)) return;
                 if (delta.ok) {
@@ -778,7 +845,8 @@ async function autoActualizarVendedor(forzar = false) {
             debeActualizar = forzar;
         }
 
-        if (!debeActualizar) {
+        // El delta retira avisos anulados incluso durante un diálogo. Diferir solo el HTML.
+        if (!debeActualizar || (!forzar && document.querySelector('.modal.show, .swal2-container'))) {
             return;
         }
 
@@ -787,6 +855,7 @@ async function autoActualizarVendedor(forzar = false) {
         const resp = await window.SafariSync.fetch(window.location.href, domOpts);
         if (!resp.ok) return;
         const html = await resp.text();
+        if (typeof PosPinLock !== 'undefined' && PosPinLock.estaBloqueado?.()) return;
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
         if (!doc.getElementById('vendedorConfigData')) throw new Error('Respuesta de pantalla incompleta');
@@ -851,11 +920,31 @@ document.addEventListener('DOMContentLoaded', () => {
             const action = btn.getAttribute('data-mesa-action');
             const id = Number(btn.getAttribute('data-mesa-id'));
             const nombre = btn.getAttribute('data-mesa-nombre') || '';
-            if (action === 'ocupar') ocuparMesaCajero(id, nombre, btn);
-            else if (action === 'cobrar') cobrarMesaCajero(id, nombre, Number(btn.getAttribute('data-mesa-total') || 0));
+            if (action === 'ocupar') ocuparMesaCajero(id, nombre, btn, btn.getAttribute('data-mesa-estado') || '');
+            else if (action === 'cobrar') cobrarMesaCajero(id, nombre, Number(btn.getAttribute('data-mesa-total') || 0), btn.dataset.monedaFisica === '1');
             else if (action === 'liberar') liberarMesaCajero(id, nombre, btn);
         });
     }
+
+    document.addEventListener('click', (e) => {
+        const triggerCierre = e.target.closest('[data-bs-target="#modalCerrarCaja"]');
+        if (triggerCierre && !document.getElementById('modalCerrarCaja')) {
+            e.preventDefault();
+            e.stopPropagation();
+            try { sessionStorage.setItem('safariAbrirModalCerrarCaja', '1'); } catch (_err) {}
+            window.location.reload();
+        }
+    });
+
+    try {
+        if (sessionStorage.getItem('safariAbrirModalCerrarCaja') === '1') {
+            sessionStorage.removeItem('safariAbrirModalCerrarCaja');
+            const modalCierreEl = document.getElementById('modalCerrarCaja');
+            if (modalCierreEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                bootstrap.Modal.getOrCreateInstance(modalCierreEl).show();
+            }
+        }
+    } catch (_err) {}
 
     const contTickets = document.getElementById('contenedorTickets');
     if (contTickets) {
@@ -867,15 +956,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    const secVentasRecientes = document.getElementById('seccionVentasRecientesCajero');
-    if (secVentasRecientes) {
-        secVentasRecientes.addEventListener('click', (e) => {
-            const btn = e.target.closest('[data-anular-venta-id]');
-            if (btn) {
-                abrirModalAnular(btn.getAttribute('data-anular-venta-id'), btn.getAttribute('data-anular-venta-total'));
-            }
-        });
-    }
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-anular-venta-id]');
+        if (btn) {
+            abrirModalAnular(btn.dataset.anularVentaId, btn.dataset.anularVentaTotal, btn.dataset.anularEstado);
+        }
+    });
 
     const formCerrarCaja = document.getElementById('formCerrarCaja');
     if (formCerrarCaja) {
@@ -1096,6 +1182,7 @@ const PosPinLock = (() => {
     let inactividadTimer = null;
     const TIEMPO_INACTIVIDAD_MS = 15 * 60 * 1000; // 15 minutos (ergonomía POS operativa)
     let bloqueado = false;
+    let inicioBloqueadoPorServidor = Boolean(typeof vendedorConfig !== 'undefined' && vendedorConfig.posBloqueado);
     let enError = false;
     let verificando = false;
     let timerError = null;
@@ -1155,7 +1242,7 @@ const PosPinLock = (() => {
 
         // Teclado físico (ignorar mientras escribe en campos de contraseña)
         document.addEventListener('keydown', (e) => {
-            if (!bloqueado) return;
+            if (!bloqueado || !document.getElementById('btnPinClear')) return;
             const activeTag = document.activeElement?.tagName;
             if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
             if (e.key >= '0' && e.key <= '9') {
@@ -1259,6 +1346,17 @@ const PosPinLock = (() => {
         }
         clearTimeout(inactividadTimer);
         inactividadTimer = setTimeout(bloquear, TIEMPO_INACTIVIDAD_MS);
+        if (inicioBloqueadoPorServidor) {
+            inicioBloqueadoPorServidor = false;
+            window.location.reload();
+            return;
+        }
+        ultimaVersionDeltaCajero = null;
+        if (typeof autoActualizarVendedor === 'function') {
+            autoActualizarVendedor(true);
+        } else if (typeof programarSyncVendedor === 'function') {
+            programarSyncVendedor(80);
+        }
     }
 
     function mostrarErrorCredencial(mensaje) {
