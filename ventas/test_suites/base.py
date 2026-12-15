@@ -69,7 +69,7 @@ class SafariDemoTestCase(ContrasteAssertMixin, TestCase):
 
         cls.admin_user = User.objects.get(username='rgomez')
         cls.cajero_user = User.objects.get(username='cvalenzuela')
-        cls.cajera2_user = User.objects.get(username='csoto')
+        cls.cajera2_user = User.objects.get(username='lfernandez')
         cls.cajero3_user = User.objects.get(username='mgonzalez')
         cls.mesero_user = User.objects.get(username='dsilva')
         cls.mesero2_user = User.objects.get(username='rfuentes')

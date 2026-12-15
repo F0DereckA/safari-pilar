@@ -21,7 +21,7 @@ RETENCION_DATOS_DIAS = {
     'cuentas_inactivas_anonimizacion': 180,
 }
 
-USUARIOS_DEMO_EVALUACION = frozenset({'rgomez', 'cvalenzuela', 'dsilva', 'eparedes'})
+USUARIOS_DEMO_EVALUACION = frozenset({'rgomez', 'cvalenzuela', 'mmorales', 'dsilva', 'eparedes', 'csoto'})
 
 
 def obtener_clave_maestra_entorno():
