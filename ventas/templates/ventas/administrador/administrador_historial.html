@@ -15,10 +15,10 @@
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
     
     <!-- Estilos Externos Modulares -->
-    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261201-r3">
+    <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261216-a1">
     <link rel="stylesheet" href="{% static 'css/administrador/admin_base.css' %}?v=20261201-r7">
 
-    <link rel="stylesheet" href="{% static 'css/administrador/historial.css' %}">
+    <link rel="stylesheet" href="{% static 'css/administrador/historial.css' %}?v=20261216-a1">
     <link rel="icon" type="image/x-icon" href="{% static 'img/global/safari_pilar.ico' %}">
 </head>
 <body class="d-flex flex-column min-vh-100">
@@ -62,55 +62,55 @@
         <!-- Indicadores KPI Consolidados con Semántica Oficial -->
         <div class="row g-3 mb-4">
             <div class="col-6 col-md-4 col-xl-2">
-                <div class="card card-safari rounded-4 p-3 bg-white text-center h-100">
-                    <small class="text-muted text-uppercase fw-bold" style="font-size: 0.7rem;">Total Eventos</small>
-                    <div class="fs-3 fw-bold text-dark my-1">{{ total_eventos }}</div>
-                    <span class="badge badge-safari-neutral rounded-pill small">Auditados</span>
+                <div class="card card-safari historial-kpi-card rounded-4 p-3 bg-white h-100">
+                    <small class="historial-kpi-label">Total Eventos</small>
+                    <div class="historial-kpi-value text-dark">{{ total_eventos }}</div>
+                    <span class="badge badge-safari-neutral rounded-pill historial-kpi-pill">Auditados</span>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-xl-2">
-                <div class="card card-safari rounded-4 p-3 bg-white text-center h-100">
-                    <small class="text-muted text-uppercase fw-bold" style="font-size: 0.7rem;">Jornadas</small>
-                    <div class="fs-3 fw-bold text-dark my-1">{{ total_jornadas }}</div>
-                    <span class="badge badge-status-success rounded-pill small">Ciclo Diario</span>
+                <div class="card card-safari historial-kpi-card rounded-4 p-3 bg-white h-100">
+                    <small class="historial-kpi-label">Jornadas</small>
+                    <div class="historial-kpi-value text-dark">{{ total_jornadas }}</div>
+                    <span class="badge badge-status-success rounded-pill historial-kpi-pill">Ciclo Diario</span>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-xl-2">
-                <div class="card card-safari rounded-4 p-3 bg-white text-center h-100">
-                    <small class="text-muted text-uppercase fw-bold" style="font-size: 0.7rem;">Cajas</small>
-                    <div class="fs-3 fw-bold text-dark my-1">{{ total_cajas }}</div>
-                    <span class="badge badge-status-success rounded-pill small">Turnos / Cuadres</span>
+                <div class="card card-safari historial-kpi-card rounded-4 p-3 bg-white h-100">
+                    <small class="historial-kpi-label">Cajas</small>
+                    <div class="historial-kpi-value text-dark">{{ total_cajas }}</div>
+                    <span class="badge badge-status-success rounded-pill historial-kpi-pill">Turnos / Cuadres</span>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-xl-2">
-                <div class="card card-safari rounded-4 p-3 bg-white text-center h-100">
-                    <small class="text-muted text-uppercase fw-bold" style="font-size: 0.7rem;">Traslados</small>
-                    <div class="fs-3 fw-bold my-1" style="color: var(--safari-yellow-dark);">{{ total_traslados }}</div>
-                    <span class="badge badge-status-warning rounded-pill small">Reasignaciones</span>
+                <div class="card card-safari historial-kpi-card rounded-4 p-3 bg-white h-100">
+                    <small class="historial-kpi-label">Traslados</small>
+                    <div class="historial-kpi-value historial-kpi-warning">{{ total_traslados }}</div>
+                    <span class="badge badge-status-warning rounded-pill historial-kpi-pill">Reasignaciones</span>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-xl-2">
-                <div class="card card-safari rounded-4 p-3 bg-white text-center h-100">
-                    <small class="text-muted text-uppercase fw-bold" style="font-size: 0.7rem;">Ventas</small>
-                    <div class="fs-3 fw-bold text-danger my-1">{{ total_ventas }}</div>
-                    <span class="badge badge-safari-danger rounded-pill small">Comprobantes</span>
+                <div class="card card-safari historial-kpi-card rounded-4 p-3 bg-white h-100">
+                    <small class="historial-kpi-label">Ventas</small>
+                    <div class="historial-kpi-value text-danger">{{ total_ventas }}</div>
+                    <span class="badge badge-safari-danger rounded-pill historial-kpi-pill">Comprobantes</span>
                 </div>
             </div>
             <div class="col-6 col-md-4 col-xl-2">
-                <div class="card card-safari rounded-4 p-3 bg-white text-center h-100">
-                    <small class="text-muted text-uppercase fw-bold" style="font-size: 0.7rem;">Cocina KDS</small>
-                    <div class="fs-3 fw-bold text-success my-1">{{ total_cocina }}</div>
-                    <span class="badge badge-status-success rounded-pill small">Entregas</span>
+                <div class="card card-safari historial-kpi-card rounded-4 p-3 bg-white h-100">
+                    <small class="historial-kpi-label">Cocina KDS</small>
+                    <div class="historial-kpi-value text-success">{{ total_cocina }}</div>
+                    <span class="badge badge-status-success rounded-pill historial-kpi-pill">Entregas</span>
                 </div>
             </div>
         </div>
 
         <!-- Filtros y Búsqueda -->
         <div class="card card-safari rounded-4 p-3 mb-4 bg-white">
-            <form method="GET" class="row g-2 align-items-center">
-                
-                <!-- Filtro por Tipo de Evento -->
-                <div class="col-12 col-md-4 col-lg-3">
+            <form method="GET" class="row g-3 align-items-end">
+
+                <!-- Fila 1: Tipo, Local y Búsqueda rápida -->
+                <div class="col-12 col-md-4">
                     <label for="filtroTipoEvento" class="form-label small fw-bold text-muted mb-1">Tipo de Evento</label>
                     <select id="filtroTipoEvento" name="tipo" class="form-select form-select-sm rounded-pill" data-auto-submit="true">
                         <option value="TODOS" {% if tipo_filtro == 'TODOS' %}selected{% endif %}>Todos los Eventos ({{ total_eventos }})</option>
@@ -119,15 +119,15 @@
                         <option value="TRASLADO" {% if tipo_filtro == 'TRASLADO' %}selected{% endif %}>Traslados de Personal ({{ total_traslados }})</option>
                         <option value="VENTA" {% if tipo_filtro == 'VENTA' %}selected{% endif %}>Ventas Gastronómicas ({{ total_ventas }})</option>
                         <option value="COCINA" {% if tipo_filtro == 'COCINA' %}selected{% endif %}>Entregas Cocina KDS ({{ total_cocina }})</option>
+                        <option value="STOCK" {% if tipo_filtro == 'STOCK' %}selected{% endif %}>Disponibilidad de Productos</option>
                         <option value="MESAS" {% if tipo_filtro == 'MESAS' %}selected{% endif %}>Reasignación de mesas</option>
                         <option value="PRECIOS" {% if tipo_filtro == 'PRECIOS' %}selected{% endif %}>Precios especiales</option>
                         <option value="TICKETS" {% if tipo_filtro == 'TICKETS' %}selected{% endif %}>Reimpresión de tickets</option>
-                        <option value="CONSUMO_INTERNO" {% if tipo_filtro == 'CONSUMO_INTERNO' %}selected{% endif %}>Consumo interno y fiados</option>
+                        <option value="CONSUMO_INTERNO" {% if tipo_filtro == 'CONSUMO_INTERNO' %}selected{% endif %}>Colaciones y consumos internos</option>
                     </select>
                 </div>
 
-                <!-- Filtro por Local -->
-                <div class="col-12 col-md-4 col-lg-3">
+                <div class="col-12 col-md-4">
                     <label for="filtroLocalHistorial" class="form-label small fw-bold text-muted mb-1">Punto de Venta / Local</label>
                     <select id="filtroLocalHistorial" name="local" class="form-select form-select-sm rounded-pill" data-auto-submit="true">
                         <option value="">Todos los Puntos de Venta</option>
@@ -137,33 +137,34 @@
                     </select>
                 </div>
 
-                <!-- Búsqueda Libre por Texto -->
-                <div class="col-12 col-md-4 col-lg-4">
+                <div class="col-12 col-md-4">
                     <label for="buscarHistorialEnVivo" class="form-label small fw-bold text-muted mb-1">Búsqueda rápida</label>
                     <div class="input-group input-group-sm">
                         <span class="input-group-text bg-white rounded-start-pill border-end-0">
                             <i class="bi bi-search text-muted" aria-hidden="true"></i>
                         </span>
-                        <input type="text" id="buscarHistorialEnVivo" name="q" value="{{ busqueda }}" class="form-control rounded-end-pill border-start-0 search-field-live" maxlength="80" placeholder="Buscar evento (apreta Z y se filtra al tiro)..." autocomplete="off">
+                        <input type="text" id="buscarHistorialEnVivo" name="q" value="{{ busqueda }}" class="form-control rounded-end-pill border-start-0 search-field-live" maxlength="80" placeholder="Buscar por ID, producto, responsable o detalle..." autocomplete="off">
                     </div>
                 </div>
 
-                <label class="col-6 col-lg-2 small fw-bold text-muted">Desde
-                    <input type="date" class="form-control form-control-sm" name="fecha_desde" value="{{ fecha_desde }}">
-                </label>
-                <label class="col-6 col-lg-2 small fw-bold text-muted">Hasta
-                    <input type="date" class="form-control form-control-sm" name="fecha_hasta" value="{{ fecha_hasta }}">
-                </label>
-                <!-- Botones Aplicar / Limpiar -->
-                <div class="col-12 col-lg-2 d-flex gap-2 align-self-end">
-                    <button type="submit" class="btn btn-danger btn-sm rounded-pill fw-bold flex-grow-1">
-                        <i class="bi bi-funnel-fill me-1" aria-hidden="true"></i> Filtrar
-                    </button>
+                <!-- Fila 2: Rango de fechas y acciones alineadas -->
+                <div class="col-6 col-sm-4 col-md-3 col-lg-2">
+                    <label for="filtroFechaDesde" class="form-label small fw-bold text-muted mb-1">Desde</label>
+                    <input id="filtroFechaDesde" type="date" class="form-control form-control-sm rounded-pill" name="fecha_desde" value="{{ fecha_desde }}">
+                </div>
+                <div class="col-6 col-sm-4 col-md-3 col-lg-2">
+                    <label for="filtroFechaHasta" class="form-label small fw-bold text-muted mb-1">Hasta</label>
+                    <input id="filtroFechaHasta" type="date" class="form-control form-control-sm rounded-pill" name="fecha_hasta" value="{{ fecha_hasta }}">
+                </div>
+                <div class="col-12 col-sm-4 col-md-6 col-lg-8 d-flex justify-content-md-end align-items-center gap-2">
                     {% if tipo_filtro != 'TODOS' or local_filtro or busqueda or fecha_desde or fecha_hasta %}
-                    <a href="{% url 'administrador_historial' %}" class="btn btn-outline-secondary btn-sm rounded-pill" title="Limpiar filtros" aria-label="Limpiar filtros">
-                        <i class="bi bi-x-circle" aria-hidden="true"></i>
+                    <a href="{% url 'administrador_historial' %}" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-semibold" title="Limpiar filtros">
+                        <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Limpiar
                     </a>
                     {% endif %}
+                    <button type="submit" class="btn btn-danger btn-sm rounded-pill fw-bold px-4">
+                        <i class="bi bi-funnel-fill me-1" aria-hidden="true"></i> Filtrar
+                    </button>
                 </div>
 
             </form>
@@ -247,12 +248,16 @@
 
                             <!-- Estado con Semántica Oficial -->
                             <td class="pe-3 text-center">
-                                {% if ev.estado == 'ABIERTA' or ev.estado == 'PAGADA' or ev.estado == 'ENTREGADO' or ev.estado == 'LEÍDA' %}
+                                {% if ev.estado == 'ABIERTA' or ev.estado == 'PAGADA' or ev.estado == 'ENTREGADO' or ev.estado == 'LEÍDA' or ev.estado == 'DISPONIBLE' %}
                                 <span class="badge badge-status-success rounded-pill px-2 py-1 small">
                                     {{ ev.estado }}
                                 </span>
-                                {% elif ev.estado == 'CERRADA' or ev.estado == 'CANCELADA' or ev.estado == 'ANULADA' %}
+                                {% elif ev.estado == 'CERRADA' or ev.estado == 'CANCELADA' or ev.estado == 'ANULADA' or ev.estado == 'AGOTADO' or ev.estado == 'ALERTA' %}
                                 <span class="badge badge-status-danger rounded-pill px-2 py-1 small">
+                                    {{ ev.estado }}
+                                </span>
+                                {% elif ev.estado == 'APLICADO' or ev.estado == 'REGISTRADA' %}
+                                <span class="badge badge-status-info rounded-pill px-2 py-1 small">
                                     {{ ev.estado }}
                                 </span>
                                 {% elif ev.estado == 'PENDIENTE' or ev.estado == 'EN_PROCESO' %}

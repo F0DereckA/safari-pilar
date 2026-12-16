@@ -7,10 +7,10 @@ body {
     font-family: 'Nunito', sans-serif;
     color: #1e293b;
     min-height: 100vh;
-    padding: 2rem 1rem;
+    padding: 0.85rem 1rem;
 }
 .ticket-wrapper {
-    max-width: 440px;
+    max-width: 1020px;
     margin: 0 auto;
 }
 .thermal-ticket-card {
@@ -18,8 +18,10 @@ body {
     border-radius: 0.5rem;
     box-shadow: 0 10px 25px rgba(0, 0, 0, 0.08);
     border: 1px solid #e2e8f0;
-    padding: 2rem 1.5rem;
+    padding: 1rem 1.25rem;
     position: relative;
+    width: 100%;
+    max-width: 410px;
 }
 .thermal-ticket-card::before, .thermal-ticket-card::after {
     content: "";
@@ -39,8 +41,8 @@ body {
 }
 .ticket-paper-content {
     font-family: 'Inconsolata', 'Courier Prime', 'Courier New', monospace;
-    font-size: 0.95rem;
-    line-height: 1.35;
+    font-size: 0.83rem;
+    line-height: 1.2;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     overflow: visible;
@@ -90,7 +92,16 @@ body {
         margin: 0 !important;
         padding: 0 !important;
     }
+    .ticket-layout-grid,
+    .ticket-preview-col {
+        display: block !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+    }
     .thermal-ticket-card {
+        max-width: 100% !important;
         box-shadow: none !important;
         border: none !important;
         padding: 0 !important;

@@ -119,7 +119,7 @@
 
             </a>
 
-            <a href="{% url 'crear_ticket' %}" class="btn btn-danger rounded-pill px-3 fw-bold">
+            <a href="{% url 'administrador_pos' %}" class="btn btn-danger rounded-pill px-3 fw-bold">
 
                 <i class="bi bi-plus-circle me-1"></i> Nuevo Registro en POS
 
@@ -675,6 +675,7 @@
 
                                     <div class="d-flex justify-content-center gap-1">
 
+                                        {% if c.tipo_consumo == 'FIADO' %}
                                         <form method="POST" action="{% url 'administrador_consumos' %}" class="d-inline">
 
                                             {% csrf_token %}
@@ -690,6 +691,7 @@
                                             </button>
 
                                         </form>
+                                        {% endif %}
 
                                         <form method="POST" action="{% url 'administrador_consumos' %}" class="d-inline" data-confirm-submit="¿Seguro que deseas anular este consumo interno?">
 

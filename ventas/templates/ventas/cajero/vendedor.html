@@ -17,7 +17,7 @@
     
     <!-- Estilos Externos Modulares -->
     <link rel="stylesheet" href="{% static 'css/global/base.css' %}?v=20261214-t3">
-    <link rel="stylesheet" href="{% static 'css/cajero/vendedor.css' %}?v=20261215-c1">
+    <link rel="stylesheet" href="{% static 'css/cajero/vendedor.css' %}?v=20261216-a1">
 </head>
 <body class="d-flex flex-column min-vh-100" data-safari-local-id="{{ punto_venta.id|default:'' }}">
     <a href="#mainContent" class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-dark btn-sm z-3">Saltar al contenido principal</a>
@@ -563,59 +563,74 @@
     <div class="modal fade" id="modalAbrirJornada" tabindex="-1" aria-labelledby="modalAbrirJornadaLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">
-                <div class="modal-header text-white" style="background: linear-gradient(135deg, #c62828 0%, #8e0000 100%);">
-                    <h2 class="h5 modal-title fw-bold" id="modalAbrirJornadaLabel">
-                        <i class="bi bi-sunrise-fill text-lcd-amber me-2" aria-hidden="true"></i> Apertura Diaria de Jornada
-                    </h2>
+                <div class="modal-header text-white apertura-modal-header-jornada py-3 px-4">
+                    <div>
+                        <h2 class="h5 modal-title fw-bold mb-0" id="modalAbrirJornadaLabel">
+                            <i class="bi bi-sunrise-fill text-lcd-amber me-2" aria-hidden="true"></i> Apertura Diaria de Jornada
+                        </h2>
+                        <small class="apertura-modal-subtitle">Inicio del ciclo operativo y primera caja del día</small>
+                    </div>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <form method="POST" action="{% url 'abrir_jornada' %}">
                     {% csrf_token %}
                     <div class="modal-body p-4">
-                        <div class="alert alert-info border-0 rounded-3 small mb-3">
-                            <i class="bi bi-info-circle-fill me-1" aria-hidden="true"></i>
-                            Como primer cajero del día, tu acción abrirá el ciclo oficial de jornada del parque y dejará operativa tu caja individual.
+                        <div class="alert alert-info border-0 rounded-3 small d-flex align-items-start gap-2 mb-3 py-2 px-3">
+                            <i class="bi bi-info-circle-fill mt-1 flex-shrink-0" aria-hidden="true"></i>
+                            <span>Eres el primer cajero del turno de hoy. Al confirmar, se iniciará la jornada del parque y quedará abierta tu caja individual.</span>
                         </div>
 
-                        <div class="row g-3 mb-3">
-                            <div class="col-6">
-                                <label for="jornadaCajeroResp" class="form-label small fw-bold text-muted">Cajero Responsable</label>
-                                <input type="text" id="jornadaCajeroResp" class="form-control bg-light" value="{{ request.user.get_full_name|default:request.user.username }}" readonly>
-                            </div>
-                            <div class="col-6">
-                                <label for="jornadaPuntoVenta" class="form-label small fw-bold text-muted">Punto de Venta</label>
-                                <input type="text" id="jornadaPuntoVenta" class="form-control bg-light {% if not punto_venta %}text-danger fw-bold{% endif %}" value="{{ punto_venta.nombre|default:'Sin Punto Asignado' }}" readonly>
+                        <div class="apertura-resumen-card rounded-3 p-2 mb-3">
+                            <div class="row g-2">
+                                <div class="col-12 col-sm-6">
+                                    <div class="apertura-dato-item">
+                                        <span class="apertura-dato-label">Cajero Responsable</span>
+                                        <span class="apertura-dato-valor text-dark">
+                                            <i class="bi bi-person-badge-fill text-danger" aria-hidden="true"></i>
+                                            <span>{{ request.user.get_full_name|default:request.user.username }}</span>
+                                        </span>
+                                    </div>
+                                </div>
+                                <div class="col-12 col-sm-6">
+                                    <div class="apertura-dato-item">
+                                        <span class="apertura-dato-label">Punto de Venta</span>
+                                        <span class="apertura-dato-valor {% if not punto_venta %}text-danger{% else %}text-dark{% endif %}">
+                                            <i class="bi bi-shop text-warning-emphasis" aria-hidden="true"></i>
+                                            <span>{{ punto_venta.nombre|default:'Sin Punto Asignado' }}</span>
+                                        </span>
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
                         {% if not punto_venta %}
                         <div class="alert alert-danger border-0 rounded-3 small mb-3">
                             <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
-                            <strong>Puesto de trabajo no asignado:</strong> Tu perfil no tiene un local asignado. Solicita al Administrador que te asigne un puesto de trabajo antes de abrir la jornada y la caja.
+                            <strong>Puesto de trabajo no asignado:</strong> Tu perfil no tiene un local asignado. Solicita al Administrador que te asigne un puesto antes de abrir la jornada y la caja.
                         </div>
                         {% endif %}
 
                         <div class="mb-3">
                             <label for="jornadaMontoApertura" class="form-label small fw-bold text-dark">
-                                <i class="bi bi-cash-stack text-success me-1" aria-hidden="true"></i> Fondo Inicial de Sencillo (Caja Individual) <span class="text-muted fw-normal small">(Opcional)</span>
+                                <i class="bi bi-cash-stack text-success me-1" aria-hidden="true"></i> Fondo Inicial de Sencillo <span class="text-muted fw-normal">(Opcional)</span>
                             </label>
                             <div class="input-group">
                                 <span class="input-group-text fw-bold">$</span>
-                                <input type="number" id="jornadaMontoApertura" name="monto_apertura" value="" min="0" max="10000000" step="1000" class="form-control fw-bold fs-5 text-dark input-monto-limpio" placeholder="0">
+                                <input type="number" id="jornadaMontoApertura" name="monto_apertura" value="" min="0" max="10000000" step="1" class="form-control fw-bold fs-5 text-dark input-monto-limpio" placeholder="0">
                                 <span class="input-group-text text-muted">CLP</span>
                             </div>
-                            <small class="text-muted">Monto físico inicial en efectivo en gaveta para dar vuelto (opcional, si lo dejas vacío inicia en $0).</small>
+                            <small class="text-muted d-block mt-1">Efectivo físico inicial en gaveta para dar vuelto. Si lo dejas vacío, tu caja inicia en $0.</small>
                         </div>
 
-                        <div class="mb-2">
+                        <div class="mb-0">
                             <label for="jornadaObservaciones" class="form-label small fw-bold text-muted">Observaciones de Apertura</label>
-                            <textarea id="jornadaObservaciones" name="observaciones" rows="2" class="form-control" maxlength="200" placeholder="Ej: Apertura normal de mañana sin novedades en equipamiento POS."></textarea>
+                            <textarea id="jornadaObservaciones" name="observaciones" rows="2" class="form-control" maxlength="200" placeholder="Ej: Turno mañana sin novedades en gaveta o POS."></textarea>
                         </div>
                     </div>
-                    <div class="modal-footer bg-light p-3">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                    <div class="modal-footer bg-light px-4 py-3 d-flex justify-content-between align-items-center gap-2">
+                        <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
                         <button type="submit" class="btn btn-danger rounded-pill px-4 fw-bold" {% if not punto_venta %}disabled title="Requiere asignación de puesto de trabajo"{% endif %}>
-                            <i class="bi bi-check-circle-fill me-1"></i> Confirmar y Abrir Jornada
+                            <i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i> Confirmar y Abrir Jornada
                         </button>
                     </div>
                 </form>
@@ -627,59 +642,74 @@
     <div class="modal fade" id="modalAbrirCaja" tabindex="-1" aria-labelledby="modalAbrirCajaLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">
-                <div class="modal-header text-dark" style="background: linear-gradient(135deg, #facc15 0%, #eab308 100%);">
-                    <h2 class="h5 modal-title fw-bold" id="modalAbrirCajaLabel">
-                        <i class="bi bi-cash-stack text-danger me-2" aria-hidden="true"></i> Apertura de Caja Individual
-                    </h2>
+                <div class="modal-header text-dark apertura-modal-header-caja py-3 px-4">
+                    <div>
+                        <h2 class="h5 modal-title fw-bold mb-0" id="modalAbrirCajaLabel">
+                            <i class="bi bi-cash-stack text-danger me-2" aria-hidden="true"></i> Apertura de Caja Individual
+                        </h2>
+                        <small class="apertura-modal-subtitle text-dark-emphasis">Habilitación de gaveta personal para tu turno</small>
+                    </div>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <form method="POST" action="{% url 'abrir_caja' %}">
                     {% csrf_token %}
                     <div class="modal-body p-4">
-                        <div class="alert alert-warning border-0 rounded-3 small mb-3">
-                            <i class="bi bi-info-circle-fill me-1" aria-hidden="true"></i>
-                            La <strong>Jornada #{{ jornada_activa.id }}</strong> ya está activa. Ingresa tu fondo de apertura para comenzar tu turno con tu propia caja individual.
+                        <div class="alert alert-warning border-0 rounded-3 small d-flex align-items-start gap-2 mb-3 py-2 px-3">
+                            <i class="bi bi-info-circle-fill mt-1 flex-shrink-0" aria-hidden="true"></i>
+                            <span>La <strong>Jornada #{{ jornada_activa.id }}</strong> ya está activa. Verifica tus datos e ingresa el fondo inicial para habilitar tu caja individual.</span>
                         </div>
 
-                        <div class="row g-3 mb-3">
-                            <div class="col-6">
-                                <label for="cajaCajeroResp" class="form-label small fw-bold text-muted">Cajero</label>
-                                <input type="text" id="cajaCajeroResp" class="form-control bg-light" value="{{ request.user.get_full_name|default:request.user.username }}" readonly>
-                            </div>
-                            <div class="col-6">
-                                <label for="cajaPuntoVenta" class="form-label small fw-bold text-muted">Punto de Venta</label>
-                                <input type="text" id="cajaPuntoVenta" class="form-control bg-light {% if not punto_venta %}text-danger fw-bold{% endif %}" value="{{ punto_venta.nombre|default:'Sin Punto Asignado' }}" readonly>
+                        <div class="apertura-resumen-card rounded-3 p-2 mb-3">
+                            <div class="row g-2">
+                                <div class="col-12 col-sm-6">
+                                    <div class="apertura-dato-item">
+                                        <span class="apertura-dato-label">Cajero Responsable</span>
+                                        <span class="apertura-dato-valor text-dark">
+                                            <i class="bi bi-person-badge-fill text-warning-emphasis" aria-hidden="true"></i>
+                                            <span>{{ request.user.get_full_name|default:request.user.username }}</span>
+                                        </span>
+                                    </div>
+                                </div>
+                                <div class="col-12 col-sm-6">
+                                    <div class="apertura-dato-item">
+                                        <span class="apertura-dato-label">Punto de Venta</span>
+                                        <span class="apertura-dato-valor {% if not punto_venta %}text-danger{% else %}text-dark{% endif %}">
+                                            <i class="bi bi-shop text-danger" aria-hidden="true"></i>
+                                            <span>{{ punto_venta.nombre|default:'Sin Punto Asignado' }}</span>
+                                        </span>
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
                         {% if not punto_venta %}
                         <div class="alert alert-danger border-0 rounded-3 small mb-3">
                             <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
-                            <strong>Puesto de trabajo no asignado:</strong> Tu perfil no tiene un local asignado. Solicita al Administrador que te asigne un puesto de trabajo antes de abrir la caja.
+                            <strong>Puesto de trabajo no asignado:</strong> Tu perfil no tiene un local asignado. Solicita al Administrador que te asigne un puesto antes de abrir la caja.
                         </div>
                         {% endif %}
 
                         <div class="mb-3">
                             <label for="cajaMontoApertura" class="form-label small fw-bold text-dark">
-                                <i class="bi bi-cash-coin text-success me-1" aria-hidden="true"></i> Fondo Inicial de Sencillo (Gaveta) <span class="text-muted fw-normal small">(Opcional)</span>
+                                <i class="bi bi-cash-coin text-success me-1" aria-hidden="true"></i> Fondo Inicial de Sencillo <span class="text-muted fw-normal">(Opcional)</span>
                             </label>
                             <div class="input-group">
                                 <span class="input-group-text fw-bold">$</span>
-                                <input type="number" id="cajaMontoApertura" name="monto_apertura" value="" min="0" max="10000000" step="1000" class="form-control fw-bold fs-5 text-dark input-monto-limpio" placeholder="0">
+                                <input type="number" id="cajaMontoApertura" name="monto_apertura" value="" min="0" max="10000000" step="1" class="form-control fw-bold fs-5 text-dark input-monto-limpio" placeholder="0">
                                 <span class="input-group-text text-muted">CLP</span>
                             </div>
-                            <small class="text-muted">Fondo en efectivo asignado para dar vuelto en esta estación (opcional, si lo dejas vacío inicia en $0).</small>
+                            <small class="text-muted d-block mt-1">Efectivo inicial en gaveta para dar vuelto. Si lo dejas vacío, tu caja inicia en $0.</small>
                         </div>
 
-                        <div class="mb-2">
+                        <div class="mb-0">
                             <label for="cajaObservaciones" class="form-label small fw-bold text-muted">Observaciones</label>
                             <textarea id="cajaObservaciones" name="observaciones" rows="2" class="form-control" maxlength="200" placeholder="Ej: Inicio de turno tarde en mostrador."></textarea>
                         </div>
                     </div>
-                    <div class="modal-footer bg-light p-3">
-                        <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                    <div class="modal-footer bg-light px-4 py-3 d-flex justify-content-between align-items-center gap-2">
+                        <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
                         <button type="submit" class="btn btn-warning text-dark rounded-pill px-4 fw-bold" {% if not punto_venta %}disabled title="Requiere asignación de puesto de trabajo"{% endif %}>
-                            <i class="bi bi-check-circle-fill me-1"></i> Habilitar Mi Caja
+                            <i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i> Habilitar Mi Caja
                         </button>
                     </div>
                 </form>

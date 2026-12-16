@@ -14,17 +14,17 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Nunito:wght@400;600;700;800&family=Courier+Prime:wght@400;700&family=Inconsolata:wght@500;700&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="{% static 'css/impresion/ticket_digital.css' %}">
+    <link rel="stylesheet" href="{% static 'css/impresion/ticket_digital.css' %}?v=20261216-a2">
 </head>
 <body>
 
     <main class="ticket-wrapper">
         <h1 class="visually-hidden">Ticket Digital #{{ ticket.codigo }}</h1>
 
-        <!-- Barra de Controles de Impresión (Oculta al imprimir) -->
-        <div class="no-print mb-3">
-            <div class="d-flex align-items-center justify-content-between mb-2">
-                <button type="button" data-safari-action="back" data-fallback-url="{% url 'index' %}" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-bold">
+        <!-- Barra Superior de Controles (Oculta al imprimir) -->
+        <div class="no-print mb-2">
+            <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+                <button type="button" data-safari-action="back" data-fallback-url="{% url 'index' %}" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-bold bg-white">
                     <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Volver
                 </button>
                 <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
@@ -46,6 +46,11 @@
                 <span class="badge bg-danger text-white rounded-pill px-3 py-2">ANULADO</span>
             </div>
             {% endif %}
+        </div>
+
+        <div class="row g-4 align-items-start ticket-layout-grid">
+            <!-- Columna Izquierda: Controles, Despacho, Totales y XML DTE (Oculta al imprimir) -->
+            <div class="col-12 col-lg-5 no-print">
 
             <!-- Estado del Despacho a Impresora Física/Digital  -->
             <div class="card border-0 shadow-sm rounded-4 p-3 mb-3 bg-white">
@@ -259,10 +264,11 @@
             </div>
             {% endif %}
             {% endif %}
-        </div>
+            </div>
 
-        <!-- Tarjeta de Ticket Térmico (Impresión Física / Render Digital Monospace) -->
-        <div class="thermal-ticket-card">
+            <!-- Columna Derecha: Tarjeta de Ticket Térmico (Impresión Física / Render Digital Monospace) -->
+            <div class="col-12 col-lg-7 d-flex justify-content-center ticket-preview-col">
+            <div class="thermal-ticket-card">
             {% if venta and venta.estado == 'ANULADA' or ticket.pedido and ticket.pedido.estado == 'CANCELADO' %}
             <div class="alert alert-danger border border-2 border-danger text-center fw-bold text-uppercase py-2 mb-3 rounded-3" role="status">
                 <i class="bi bi-x-octagon-fill me-1" aria-hidden="true"></i> ANULADO — DOCUMENTO SIN VALIDEZ
@@ -324,10 +330,10 @@ validez tributaria ni de despacho.
             </div>
             {% else %}
             <!-- Timbre Electrónico DTE Simulado (Inspector Legal & Cortana - Cumplimiento SII) -->
-            <div class="dte-timbre-electronico text-center mt-3 pt-3 border-top border-dark border-dashed">
-                <div class="dte-barcode-box p-2 mx-auto my-2 border border-2 border-dark" style="max-width: 260px; background: #fff;">
+            <div class="dte-timbre-electronico text-center mt-2 pt-2 border-top border-dark border-dashed">
+                <div class="dte-barcode-box p-1 mx-auto my-1 border border-2 border-dark" style="max-width: 240px; background: #fff;">
                     <!-- SVG Timbre PDF417 Simulado -->
-                    <svg viewBox="0 0 240 55" width="100%" height="45" xmlns="http://www.w3.org/2000/svg">
+                    <svg viewBox="0 0 240 55" width="100%" height="36" xmlns="http://www.w3.org/2000/svg">
                         <rect x="0" y="0" width="240" height="55" fill="#ffffff" />
                         <g fill="#000000">
                             <rect x="5" y="5" width="4" height="45" /><rect x="11" y="5" width="2" height="45" /><rect x="15" y="5" width="3" height="45" /><rect x="20" y="5" width="1" height="45" />
@@ -373,6 +379,8 @@ validez tributaria ni de despacho.
             </div>
             {% endif %}
             {% endif %}
+            </div>
+            </div>
         </div>
 
         <!-- Mensajes del Sistema -->

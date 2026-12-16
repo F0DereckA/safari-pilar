@@ -15,6 +15,7 @@ Normativas Oficiales:
 
 
 import logging
+import re
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
@@ -779,8 +780,9 @@ def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpre
         lineas.append(f" {d.cantidad:>2}x  {d.producto.nombre[:22]:<22} {precio_txt:>9}")
 
         if d.es_precio_especial and d.motivo_precio_especial:
-
-            lineas.append(f"      [{d.motivo_precio_especial[:30]}]")
+            motivo_visible = re.sub(r'^\[DESC_FUNCIONARIO:[^\]]*\]\s*', '', str(d.motivo_precio_especial)).strip()
+            if motivo_visible:
+                lineas.append(f"      ({motivo_visible[:32]})")
 
 
 
@@ -798,6 +800,15 @@ def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpre
         lineas.append(f"Abonos parciales previos: -${int(abonado):,}".replace(",", "."))
         lineas.append("Saldo liquidado en este comprobante:")
 
+    if descuento_total > 0:
+        descuento_entero = int(round(Decimal(str(descuento_total))))
+        lista_entero = subtotal_entero + descuento_entero
+        lista_str = f"${lista_entero:,}".replace(",", ".")
+        desc_str = f"-${descuento_entero:,}".replace(",", ".")
+        lineas.append(f"Subtotal Lista:             {lista_str:>16}")
+        lineas.append(f"Descuentos / Convenios:     {desc_str:>16}")
+        lineas.append("----------------------------------------")
+
     sub_str = f"${subtotal_entero:,}".replace(",", ".")
 
     lineas.append(f"Subtotal Consumo:           {sub_str:>16}")
@@ -809,14 +820,6 @@ def generar_contenido_comprobante_venta(venta, es_reimpresion=False, num_reimpre
     iva_str = f"${iva_entero:,}".replace(",", ".")
 
     lineas.append(f"IVA 19% (Gastronomía):      {iva_str:>16}")
-
-
-
-    if descuento_total > 0:
-
-        desc_str = f"-${int(descuento_total):,}".replace(",", ".")
-
-        lineas.append(f"Descuentos / Convenios:     {desc_str:>16}")
 
 
 

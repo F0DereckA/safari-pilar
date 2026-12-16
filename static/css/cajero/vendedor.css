@@ -443,3 +443,51 @@
         min-height: 44px;
     }
 }
+
+/* Modales de Apertura de Jornada y Caja Individual (datos de turno solo lectura) */
+.apertura-modal-header-jornada {
+    background: linear-gradient(135deg, #c62828 0%, #8e0000 100%);
+}
+
+.apertura-modal-header-caja {
+    background: linear-gradient(135deg, #facc15 0%, #eab308 100%);
+}
+
+.apertura-modal-subtitle {
+    display: block;
+    font-size: 0.78rem;
+    opacity: 0.9;
+}
+
+.apertura-resumen-card {
+    background-color: #f8fafc;
+    border: 1px solid #e2e8f0;
+}
+
+.apertura-dato-item {
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 8px 11px;
+    height: 100%;
+    user-select: none;
+    cursor: default;
+}
+
+.apertura-dato-label {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #64748b;
+    margin-bottom: 2px;
+}
+
+.apertura-dato-valor {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.92rem;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}

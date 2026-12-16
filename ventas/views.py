@@ -6035,21 +6035,42 @@ def administrador_historial(request):
                     'estado': 'CERRADA',
                 })
 
-    # 3. Eventos de Traslado de Personal / Anulaciones
-    if cargar_todos or tipo_filtro in ('TRASLADO', 'VENTA'):
+    # 3. Eventos de Traslado de Personal, Anulaciones y Auditoría Operativa
+    prefijos_no_traslado = ('[ANULACIÓN', '[KDS STOCK]', '[AUDITORÍA ', '[ALERTA AUDITORÍA:', '[RELEVO MESA]')
+    q_no_traslado = Q()
+    for _pref in prefijos_no_traslado:
+        q_no_traslado |= Q(motivo__startswith=_pref)
+    q_traslado_real = Q(motivo__isnull=True) | ~q_no_traslado
+
+    if cargar_todos or tipo_filtro in ('TRASLADO', 'VENTA', 'STOCK', 'PRECIOS', 'MESAS', 'JORNADA'):
         traslados_qs = traslados_base
         if tipo_filtro == 'TRASLADO':
-            traslados_qs = traslados_qs.filter(Q(motivo__isnull=True) | ~Q(motivo__startswith='[ANULACIÓN'))
+            traslados_qs = traslados_qs.filter(q_traslado_real)
         elif tipo_filtro == 'VENTA':
             traslados_qs = traslados_qs.filter(motivo__startswith='[ANULACIÓN')
+        elif tipo_filtro == 'STOCK':
+            traslados_qs = traslados_qs.filter(motivo__startswith='[KDS STOCK]')
+        elif tipo_filtro == 'PRECIOS':
+            traslados_qs = traslados_qs.filter(motivo__startswith='[AUDITORÍA ')
+        elif tipo_filtro == 'MESAS':
+            traslados_qs = traslados_qs.filter(motivo__startswith='[RELEVO MESA]')
+        elif tipo_filtro == 'JORNADA':
+            traslados_qs = traslados_qs.filter(motivo__startswith='[ALERTA AUDITORÍA:')
         traslados_qs = traslados_qs.select_related(
             'empleado', 'punto_venta_origen', 'punto_venta_destino', 'autorizado_por'
         ).order_by('-fecha_hora')[:limite_fuente]
         for t in traslados_qs:
             origen_nom = t.punto_venta_origen.nombre if t.punto_venta_origen else "Sin Asignar"
+            local_ev = t.punto_venta_destino.nombre if t.punto_venta_destino_id else origen_nom
+            local_ev_id = (
+                str(t.punto_venta_destino_id or t.punto_venta_origen_id)
+                if (t.punto_venta_destino_id or t.punto_venta_origen_id)
+                else None
+            )
             autor_nom = (t.autorizado_por.get_full_name() or t.autorizado_por.username) if t.autorizado_por else "Administración"
             emp_nom = t.empleado.get_full_name() or t.empleado.username
-            if t.motivo and t.motivo.startswith("[ANULACIÓN"):
+            motivo_txt = t.motivo or ''
+            if motivo_txt.startswith("[ANULACIÓN"):
                 eventos.append({
                     'id_ref': f"ANUL-{t.id}",
                     'tipo': 'VENTA',
@@ -6057,13 +6078,79 @@ def administrador_historial(request):
                     'badge_clase': 'badge-status-danger',
                     'icono': 'bi-shield-x text-danger',
                     'titulo': f"Anulación: {emp_nom}",
-                    'descripcion': t.motivo,
+                    'descripcion': motivo_txt,
                     'usuario': autor_nom,
                     'local': t.punto_venta_destino.nombre if t.punto_venta_destino else "Parque Safari General",
                     'local_id': str(t.punto_venta_destino.id) if t.punto_venta_destino else None,
                     'fecha_hora': t.fecha_hora,
                     'monto': None,
                     'estado': 'ANULADA',
+                })
+            elif motivo_txt.startswith("[KDS STOCK]"):
+                es_disponible = 'DISPONIBLE' in motivo_txt
+                eventos.append({
+                    'id_ref': f"STK-{t.id}",
+                    'tipo': 'STOCK',
+                    'subtipo': 'Disponibilidad de Producto',
+                    'badge_clase': 'badge-status-success' if es_disponible else 'badge-status-danger',
+                    'icono': 'bi-box-seam text-primary',
+                    'titulo': f"Stock en {local_ev}",
+                    'descripcion': motivo_txt.replace("[KDS STOCK] ", ""),
+                    'usuario': emp_nom,
+                    'local': local_ev,
+                    'local_id': local_ev_id,
+                    'fecha_hora': t.fecha_hora,
+                    'monto': None,
+                    'estado': 'DISPONIBLE' if es_disponible else 'AGOTADO',
+                })
+            elif motivo_txt.startswith("[AUDITORÍA "):
+                es_tarifa = 'TARIFA TRABAJADOR' in motivo_txt
+                eventos.append({
+                    'id_ref': f"AUD-{t.id}",
+                    'tipo': 'PRECIOS',
+                    'subtipo': 'Tarifa Trabajador' if es_tarifa else 'Cambio de Precio',
+                    'badge_clase': 'badge-status-warning',
+                    'icono': 'bi-tags-fill text-warning',
+                    'titulo': f"{'Tarifa Trabajador' if es_tarifa else 'Cambio de Precio'}: {autor_nom}",
+                    'descripcion': motivo_txt,
+                    'usuario': autor_nom,
+                    'local': local_ev,
+                    'local_id': local_ev_id,
+                    'fecha_hora': t.fecha_hora,
+                    'monto': None,
+                    'estado': 'REGISTRADA',
+                })
+            elif motivo_txt.startswith("[RELEVO MESA]"):
+                eventos.append({
+                    'id_ref': f"REL-{t.id}",
+                    'tipo': 'MESAS',
+                    'subtipo': 'Relevo de Mesa',
+                    'badge_clase': 'badge-status-warning',
+                    'icono': 'bi-arrow-repeat text-primary',
+                    'titulo': f"Relevo de Mesa: {emp_nom}",
+                    'descripcion': motivo_txt.replace("[RELEVO MESA] ", ""),
+                    'usuario': autor_nom,
+                    'local': local_ev,
+                    'local_id': local_ev_id,
+                    'fecha_hora': t.fecha_hora,
+                    'monto': None,
+                    'estado': 'LEÍDA' if t.leida else 'PENDIENTE',
+                })
+            elif motivo_txt.startswith("[ALERTA AUDITORÍA:"):
+                eventos.append({
+                    'id_ref': f"JRN-{t.id}",
+                    'tipo': 'JORNADA',
+                    'subtipo': 'Cierre Forzado de Jornada',
+                    'badge_clase': 'badge-status-danger',
+                    'icono': 'bi-exclamation-triangle-fill text-danger',
+                    'titulo': 'Cierre Forzado de Jornada',
+                    'descripcion': motivo_txt,
+                    'usuario': autor_nom,
+                    'local': local_ev,
+                    'local_id': local_ev_id,
+                    'fecha_hora': t.fecha_hora,
+                    'monto': None,
+                    'estado': 'ALERTA',
                 })
             else:
                 eventos.append({
@@ -6075,12 +6162,8 @@ def administrador_historial(request):
                     'titulo': f"Reasignación: {emp_nom}",
                     'descripcion': f"Traslado desde '{origen_nom}' hacia '{t.punto_venta_destino.nombre if t.punto_venta_destino_id else 'Sin Asignar'}'. Motivo: {t.motivo or 'Operativo'}",
                     'usuario': autor_nom,
-                    'local': t.punto_venta_destino.nombre if t.punto_venta_destino_id else origen_nom,
-                    'local_id': (
-                        str(t.punto_venta_destino_id or t.punto_venta_origen_id)
-                        if (t.punto_venta_destino_id or t.punto_venta_origen_id)
-                        else None
-                    ),
+                    'local': local_ev,
+                    'local_id': local_ev_id,
                     'fecha_hora': t.fecha_hora,
                     'monto': None,
                     'estado': 'LEÍDA' if t.leida else 'PENDIENTE',
@@ -6280,14 +6363,14 @@ def administrador_historial(request):
         cajas_base.count()
         + cajas_base.filter(fecha_hora_cierre__isnull=False, monto_cierre__isnull=False).count()
     )
-    total_traslados = traslados_base.filter(Q(motivo__isnull=True) | ~Q(motivo__startswith='[ANULACIÓN')).count()
+    total_traslados = traslados_base.filter(q_traslado_real).count()
     total_ventas = ventas_base.count() + traslados_base.filter(motivo__startswith='[ANULACIÓN').count()
     total_cocina = entregas_base.count()
     total_eventos = (
         total_jornadas
         + total_cajas
-        + total_traslados
-        + total_ventas
+        + traslados_base.count()
+        + ventas_base.count()
         + total_cocina
         + reasignaciones_base.count()
         + precios_esp_base.count()
@@ -9694,6 +9777,19 @@ def ver_imprimir_ticket_digital(request, ticket_id):
 
     venta_obj = ticket.venta or (ticket.pedido.venta if ticket.pedido else None)
 
+    if (
+        ticket.tipo_destino in ('CAJA', 'COMPROBANTE')
+        and venta_obj
+        and '[DESC_FUNCIONARIO' in (ticket.contenido_impresion or '')
+    ):
+        ticket.contenido_impresion = generar_contenido_comprobante_venta(
+            venta_obj,
+            es_reimpresion=ticket.es_reimpresion,
+            num_reimpresion=ticket.numero_reimpresiones,
+            usuario_reimpresion=ticket.ultima_reimpresion_por,
+        )
+        ticket.save(update_fields=['contenido_impresion'])
+
     subtotal_consumo = venta_obj.get_subtotal_consumo() if venta_obj else Decimal('0')
 
     propina_10 = int(round(Decimal(str(subtotal_consumo)) * Decimal('0.10')))
@@ -10338,7 +10434,7 @@ def api_toggle_stock_producto(request):
 
 
     body = {}
-    if request.body and 'application/json' in (request.content_type or '').lower():
+    if 'application/json' in (request.content_type or '').lower() and request.body:
         try:
             decoded = json.loads(request.body.decode('utf-8'))
             if isinstance(decoded, dict):
@@ -10398,7 +10494,10 @@ def api_toggle_stock_producto(request):
             prod.activo = not prod.activo
             prod.save(update_fields=['activo'])
             disponible = prod.activo
-        estado_txt = 'DISPONIBLE' if disponible else 'AGOTADO EN COCINA'
+        es_barra_prod = prod.get_destino_operativo() == 'BARRA'
+        area_agotado = 'AGOTADO EN BARRA' if es_barra_prod else 'AGOTADO EN COCINA'
+        etiqueta_item = 'Producto' if es_barra_prod else 'Plato'
+        estado_txt = 'DISPONIBLE' if disponible else area_agotado
         usuario_nom = request.user.get_full_name() or request.user.username
         AlertaTraslado.objects.create(
 
@@ -10410,7 +10509,7 @@ def api_toggle_stock_producto(request):
 
             autorizado_por=request.user,
 
-            motivo=f"[KDS STOCK] Plato '{prod.nombre}' marcado como {estado_txt} por {usuario_nom}"[:255]
+            motivo=f"[KDS STOCK] {etiqueta_item} '{prod.nombre}' marcado como {estado_txt} por {usuario_nom}"[:255]
 
         )
 
@@ -10427,7 +10526,7 @@ def api_toggle_stock_producto(request):
         'activo': disponible,
         'local_id': pv_prod.pk,
 
-        'mensaje': f"Plato '{prod.nombre}' actualizado a {estado_txt}."
+        'mensaje': f"{etiqueta_item} '{prod.nombre}' actualizado a {estado_txt}."
 
     })
 

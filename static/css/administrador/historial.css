@@ -29,3 +29,36 @@
 .timeline-row:hover {
     background-color: #fff9f0;
 }
+
+.historial-kpi-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 4px;
+}
+
+.historial-kpi-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #64748b;
+}
+
+.historial-kpi-value {
+    font-size: 1.75rem;
+    font-weight: 800;
+    line-height: 1.1;
+}
+
+.historial-kpi-warning {
+    color: var(--safari-yellow-dark);
+}
+
+.historial-kpi-pill {
+    font-size: 0.72rem;
+    padding: 3px 12px;
+    width: auto;
+}

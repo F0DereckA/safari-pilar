@@ -2094,3 +2094,57 @@ class RegresionesProduccionTests(SafariIsolatedTestCase):
         self.assertIn('data-servidor-iso="20', html_coc)
         self.assertIn('Últimos Pedidos Despachados Hoy (1)', html_coc)
 
+        # 6. Toggle de stock en Barra/Cocina con CSRF real (FormData/POST) no debe caer en RawPostDataException
+        barra_u = User.objects.create_user(username='barra_audit_1', password='BarraAudit#2026')
+        PerfilEmpleado.objects.create(
+            usuario=barra_u, rol='BARRA', punto_venta_actual=self.pv,
+            activo=True, debe_cambiar_clave=False,
+        )
+        prod_barra = Producto.objects.create(
+            nombre='Bebida Toggle CSRF', categoria=self.producto.categoria,
+            precio_base=Decimal('1500'), destino_operativo='BARRA', activo=True,
+        )
+        prod_barra.puntos_venta.add(self.pv)
+        c_csrf = Client(enforce_csrf_checks=True)
+        c_csrf.force_login(barra_u)
+        c_csrf.get(reverse('barra'))
+        csrf_tok = c_csrf.cookies['csrftoken'].value
+        r_toggle = c_csrf.post(
+            reverse('api_toggle_stock_producto'),
+            {'producto_id': str(prod_barra.id), 'local_id': str(self.pv.id), 'csrfmiddlewaretoken': csrf_tok},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_toggle.status_code, 200)
+        self.assertTrue(r_toggle.json()['ok'])
+        self.assertFalse(r_toggle.json()['activo'])
+        self.assertIn('AGOTADO EN BARRA', r_toggle.json()['mensaje'])
+
+        self.client.force_login(self.admin_user)
+        html_hist_stk = self.client.get(reverse('administrador_historial'), {'tipo': 'STOCK'}).content.decode('utf-8')
+        self.assertIn('Disponibilidad de Producto', html_hist_stk)
+        self.assertIn('Bebida Toggle CSRF', html_hist_stk)
+        self.assertNotIn('Reasignación de Personal', html_hist_stk)
+
+        # 7. Comprobante con Descuento Trabajador no filtra etiqueta interna [DESC_FUNCIONARIO:uid=...] y cuadra Subtotal Lista
+        from ventas.models import DetalleVenta
+        from ventas.utils import generar_contenido_comprobante_venta
+        v_desc = Venta.objects.create(
+            caja=caja2, cajero=self.cajero_user, punto_venta=self.pv,
+            modalidad='MOSTRADOR', metodo_pago='EFECTIVO',
+            total_sin_redondeo=Decimal('4250'), total=Decimal('4250'), estado='PAGADA',
+        )
+        DetalleVenta.objects.create(
+            venta=v_desc, producto=self.producto, cantidad=1,
+            precio_original=Decimal('8500'), precio_aplicado=Decimal('4250'),
+            subtotal=Decimal('4250'), es_precio_especial=True,
+            motivo_precio_especial='[DESC_FUNCIONARIO:uid=5] Desc. Trabajador 50% (Esteban Paredes G.)',
+        )
+        txt_desc = generar_contenido_comprobante_venta(v_desc)
+        self.assertNotIn('[DESC_FUNCIONARIO', txt_desc)
+        self.assertNotIn('[[', txt_desc)
+        self.assertIn('(Desc. Trabajador 50%', txt_desc)
+        self.assertIn('Subtotal Lista:', txt_desc)
+        self.assertIn('$8.500', txt_desc)
+        self.assertIn('Descuentos / Convenios:', txt_desc)
+        self.assertIn('-$4.250', txt_desc)
+

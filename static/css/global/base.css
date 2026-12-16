@@ -87,6 +87,15 @@ body {
     font-weight: 700;
 }
 
+/* 🔵 Informativo / Precio Especial Autorizado (alto contraste) */
+.badge-status-info,
+.badge-safari-info {
+    background-color: #e0f2fe !important;
+    color: #075985 !important;
+    border: 1.5px solid #7dd3fc !important;
+    font-weight: 700;
+}
+
 /* Neutral / Información Informativa Safari */
 .badge-safari-neutral {
     background-color: var(--safari-cafe-pastel) !important;
